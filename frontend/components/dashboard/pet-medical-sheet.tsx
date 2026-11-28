@@ -30,6 +30,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { PetGroomingHistory } from "@/components/dashboard/pet-grooming-history";
 import { PetGroomingPrices } from "@/components/dashboard/pet-grooming-prices";
+import { PetSpeciesSelect } from "@/components/dashboard/pet-species-select";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { OperationalPetSheet, OperationalAlerts } from "@/components/dashboard/operational-pet-sheet";
 import { useDashboardAccess } from "@/components/dashboard/dashboard-access-provider";
@@ -100,7 +101,7 @@ function TimelineSkeleton() {
 }
 
 type PetProfileForm = {
-  petName: string; ownerName: string; ownerPhone: string;
+  petName: string; type: string; ownerName: string; ownerPhone: string;
   breed: string; gender: string; birthDate: string;
   weight: string; sterilized: string; notes: string;
 };
@@ -131,7 +132,7 @@ function PetMedicalSheetContent({
   const [editingProfile, setEditingProfile]   = useState(initialEdit && admin);
   const [savingProfile, setSavingProfile]     = useState(false);
   const [profile, setProfile]             = useState<Partial<DashboardPet>>({
-    breed: pet.breed, gender: pet.gender, birthDate: pet.birthDate,
+    type: pet.type, breed: pet.breed, gender: pet.gender, birthDate: pet.birthDate,
     weight: pet.weight, sterilized: pet.sterilized, notes: pet.notes,
   });
   const [petName, setPetName]             = useState(pet.name);
@@ -140,6 +141,7 @@ function PetMedicalSheetContent({
   const [operationalAlerts, setOperationalAlerts] = useState(pet.operationalAlerts ?? "");
   const [profileForm, setProfileForm]     = useState<PetProfileForm>({
     petName:    pet.name,
+    type:       pet.type,
     ownerName:  pet.owner?.name ?? "",
     ownerPhone: pet.owner?.phone ?? "",
     breed:      pet.breed ?? "",
@@ -154,8 +156,9 @@ function PetMedicalSheetContent({
   const recordFormId = useId();
   const [activeTab, setActiveTab] = useState("ficha");
   const [selectedAllergy, setSelectedAllergy] = useState<TimelineItem | null>(null);
+  const petType = profile.type ?? pet.type;
   const savedProfile: PetProfileForm = {
-    petName, ownerName, ownerPhone, breed: profile.breed ?? "", gender: profile.gender ?? "",
+    petName, type: petType, ownerName, ownerPhone, breed: profile.breed ?? "", gender: profile.gender ?? "",
     birthDate: profile.birthDate?.slice(0, 10) ?? "", weight: profile.weight != null ? String(profile.weight) : "",
     sterilized: profile.sterilized != null ? String(profile.sterilized) : "", notes: profile.notes ?? "",
   };
@@ -216,12 +219,13 @@ function PetMedicalSheetContent({
         ownerId = current.owner?.id;
         if (!ownerId) throw new Error("No se pudo identificar al propietario. No se guardaron los cambios.");
       }
-      // Guardar mascota (nombre + datos clínicos)
+      const speciesChanged = profileForm.type !== petType;
       const petRes = await fetch(proxyUrl(`/api/dashboard/pets/${pet.id}${tenantQuery(tenant)}`), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name:       profileForm.petName.trim() || pet.name,
+          ...(speciesChanged ? { type: profileForm.type } : {}),
           breed:      profileForm.breed || null,
           gender:     profileForm.gender || null,
           birthDate:  profileForm.birthDate || null,
@@ -230,9 +234,13 @@ function PetMedicalSheetContent({
           notes:      profileForm.notes || null,
         }),
       });
-      if (!petRes.ok) throw new Error("Error al guardar mascota");
-      const updatedPet = await petRes.json();
-      setProfile(updatedPet);
+      if (!petRes.ok) {
+        const payload = await petRes.json().catch(() => null);
+        throw new Error(payload?.error || "No se pudo guardar la ficha de la mascota.");
+      }
+      const updatedPet = await petRes.json() as Partial<DashboardPet>;
+      if (speciesChanged && updatedPet.type !== profileForm.type) throw new Error("El servidor no confirmó el cambio de especie. Actualiza la ficha y vuelve a intentar.");
+      setProfile({ ...updatedPet, type: updatedPet.type ?? petType });
       setPetName(profileForm.petName.trim() || pet.name);
 
       // Guardar propietario si tiene id
@@ -305,12 +313,12 @@ function PetMedicalSheetContent({
       <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-border py-4 pl-4 pr-14 sm:pl-6">
         <div className="flex min-w-0 items-center gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-xl ring-1 ring-amber-500/25">
-            {getPetEmoji(pet.type)}
+            {getPetEmoji(petType)}
           </div>
           <div className="min-w-0">
             <DialogTitle className="[overflow-wrap:anywhere] text-base font-semibold tracking-tight">{petName}</DialogTitle>
             <DialogDescription className="[overflow-wrap:anywhere] text-sm text-muted-foreground">
-              {formatPetType(pet.type)}
+              {formatPetType(petType)}
               {ownerName ? ` · ${ownerName}` : ""}
               {ownerPhone ? ` · ${ownerPhone}` : ""}
             </DialogDescription>
@@ -337,7 +345,7 @@ function PetMedicalSheetContent({
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4 [&_button]:min-h-11 [&_input]:min-w-0 [&_p]:[overflow-wrap:anywhere] sm:px-6">
         {(dirty || busy || savedAt) && <SavedChangesStatus dirty={dirty} saving={busy} savedAt={savedAt} />}
         <dl aria-label="Resumen de la mascota" className="grid grid-cols-2 gap-y-4 rounded-xl border bg-white px-4 py-4 sm:grid-cols-4 [&>div]:px-2 [&>div:nth-child(even)]:border-l sm:[&>div+div]:border-l">
-          {[["Especie", formatPetType(pet.type)], ["Raza", profile.breed || "Sin registrar"], ["Edad", formatPetAge(profile.birthDate)], ["Peso registrado", profile.weight != null ? `${profile.weight} kg` : "Sin registrar"]].map(([label, value]) => <div key={label} className="min-w-0"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 [overflow-wrap:anywhere] text-sm font-semibold">{value}</dd></div>)}
+          {[["Especie", formatPetType(petType)], ["Raza", profile.breed || "Sin registrar"], ["Edad", formatPetAge(profile.birthDate)], ["Peso registrado", profile.weight != null ? `${profile.weight} kg` : "Sin registrar"]].map(([label, value]) => <div key={label} className="min-w-0"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 [overflow-wrap:anywhere] text-sm font-semibold">{value}</dd></div>)}
         </dl>
         {allergies.length > 0 && <section aria-label="Alergias registradas" className="rounded-xl border border-rose-200 bg-rose-50 p-4">
           <h3 className="flex items-center gap-2 font-semibold text-rose-900"><AlertCircle className="size-4" />Alergias registradas</h3>
@@ -383,7 +391,7 @@ function PetMedicalSheetContent({
                     onChange={(e) => setProfileForm((f) => ({ ...f, petName: e.target.value }))}
                     placeholder="Ej. Max" />
                 </div>
-                <div className="min-w-0 space-y-1.5"><label htmlFor="pet-species" className="text-sm font-semibold">Especie</label><Input id="pet-species" value={formatPetType(pet.type)} readOnly className="bg-muted/40" /></div>
+                <PetSpeciesSelect id="pet-species" value={profileForm.type} onChange={type => setProfileForm(form => ({ ...form, type }))} />
               </div>
               <div className="grid min-w-0 items-end gap-3 sm:grid-cols-3">
                 <div className="space-y-1.5">

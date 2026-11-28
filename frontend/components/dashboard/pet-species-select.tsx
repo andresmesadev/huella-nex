@@ -1,6 +1,7 @@
 "use client";
 
 import { NATIVE_SELECT_CLASS } from "@/components/ui/native-select";
+import { formatPetType } from "@/lib/pets";
 
 /**
  * Especies que acepta el backend (`Pet.type`): mismos valores que validan
@@ -35,6 +36,9 @@ export function PetSpeciesSelect({ id, value, onChange, disabled = false, labelC
         onChange={(event) => onChange(event.target.value as PetSpecies)}
         className={NATIVE_SELECT_CLASS}
       >
+        {!PET_SPECIES.some(species => species.value === value) && (
+          <option value={value} disabled>{value ? formatPetType(value) : "Selecciona una especie"}</option>
+        )}
         {PET_SPECIES.map((species) => <option key={species.value} value={species.value}>{species.label}</option>)}
       </select>
     </div>

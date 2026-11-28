@@ -618,8 +618,12 @@ router.patch("/pets/:id", async (req, res) => {
   try {
     const { id } = req.params;
     const { tenantId } = req.tenant;
-    const { name, breed, gender, birthDate, weight, sterilized, notes, operationalAlerts } = req.body ?? {};
+    const { name, type, breed, gender, birthDate, weight, sterilized, notes, operationalAlerts } = req.body ?? {};
     if (req.access && !req.access.capabilities.administration && Object.keys(req.body ?? {}).some(k => !["name", "breed", "gender", "birthDate", "operationalAlerts"].includes(k))) return res.status(403).json({ error: "Tu perfil puede editar los datos básicos y las alertas operativas." });
+    const cleanType = typeof type === "string" ? type.trim().toLowerCase() : "";
+    if (type !== undefined && !VALID_PET_TYPES.includes(cleanType)) {
+      return res.status(400).json({ error: "Selecciona una especie válida: Perro, Gato u Otro." });
+    }
 
     // Fix post-auditoría de seguridad (2026-09-07, hallazgo F12): esta ruta
     // no verificaba ownership en absoluto (a diferencia de DELETE /pets/:id,
@@ -628,11 +632,12 @@ router.patch("/pets/:id", async (req, res) => {
     const existing = await prisma.pet.findFirst({ where: tenantId ? { id, tenantId } : { id } });
     if (!existing) return res.status(404).json({ error: "Pet not found" });
 
-    let updated = await updatePet(id, { name, breed, gender, birthDate, weight, sterilized, notes });
+    let updated = await updatePet(id, { name, type: type === undefined ? undefined : cleanType, breed, gender, birthDate, weight, sterilized, notes }, tenantId);
     if (operationalAlerts !== undefined) updated = await prisma.pet.update({ where: { id }, data: { operationalAlerts: typeof operationalAlerts === "string" ? operationalAlerts.trim().slice(0, 2000) : null } });
     if (req.access && !req.access.capabilities.administration) return res.json(operationalPet(updated));
     res.json({
       id: updated.id,
+      type: updated.type,
       breed: updated.breed,
       gender: updated.gender,
       birthDate: updated.birthDate,

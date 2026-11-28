@@ -97,11 +97,12 @@ const getUserPets = async (ownerId) => {
   }
 };
 
-const updatePet = async (id, { name, breed, gender, birthDate, weight, sterilized, notes }) => {
+const updatePet = async (id, { name, type, breed, gender, birthDate, weight, sterilized, notes }, tenantId) => {
   return prisma.pet.update({
-    where: { id },
+    where: tenantId ? { id, tenantId } : { id },
     data: {
       name: name ? String(name).trim() : undefined,
+      type,
       breed: breed ?? undefined,
       gender: gender ?? undefined,
       birthDate: birthDate ? new Date(birthDate) : undefined,

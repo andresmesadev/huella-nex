@@ -2,7 +2,7 @@ const express = require("express");
 const request = require("supertest");
 
 jest.mock("../../lib/prisma", () => ({
-  pet: { findFirst: jest.fn() },
+  pet: { findFirst: jest.fn(), update: jest.fn() },
   service: { findFirst: jest.fn() },
   priceRule: { findMany: jest.fn() },
 }));
@@ -12,10 +12,14 @@ const prisma = require("../../lib/prisma");
 const { changeServicePrice } = require("../../contexts/services");
 const petsRoutes = require("../../routes/dashboard/pets.routes");
 
-function app() {
+function app(administration) {
   const server = express();
   server.use(express.json());
-  server.use((req, _res, next) => { req.tenant = { tenantId: "tenant-a" }; next(); });
+  server.use((req, _res, next) => {
+    req.tenant = { tenantId: "tenant-a" };
+    if (administration !== undefined) req.access = { capabilities: { administration } };
+    next();
+  });
   server.use("/api/dashboard", petsRoutes);
   return server;
 }
@@ -29,6 +33,32 @@ beforeEach(() => {
     { price: 90000, service: { id: "retired", name: "Servicio retirado", active: false } },
   ]);
   changeServicePrice.mockResolvedValue({});
+});
+
+test("an administrator can correct the species of a pet in the active establishment", async () => {
+  prisma.pet.update.mockResolvedValue({ id: "pet-luna", type: "dog", gender: "female" });
+  const response = await request(app(true)).patch("/api/dashboard/pets/pet-luna").send({ type: "dog" });
+  expect(response.status).toBe(200);
+  expect(response.body).toMatchObject({ id: "pet-luna", type: "dog", gender: "female" });
+  expect(prisma.pet.update).toHaveBeenCalledWith(expect.objectContaining({
+    where: { id: "pet-luna", tenantId: "tenant-a" }, data: expect.objectContaining({ type: "dog", gender: undefined }),
+  }));
+});
+
+test.each([
+  [true, "perra", 400],
+  [true, null, 400],
+  [false, "dog", 403],
+])("rejects invalid or unauthorized species updates (%p, %p)", async (administration, type, status) => {
+  const response = await request(app(administration)).patch("/api/dashboard/pets/pet-luna").send({ type });
+  expect(response.status).toBe(status);
+  expect(prisma.pet.update).not.toHaveBeenCalled();
+});
+
+test("rejects a species change for a pet outside the active establishment", async () => {
+  prisma.pet.findFirst.mockResolvedValueOnce(null);
+  expect((await request(app(true)).patch("/api/dashboard/pets/pet-foreign").send({ type: "dog" })).status).toBe(404);
+  expect(prisma.pet.update).not.toHaveBeenCalled();
 });
 
 test("lists only active service tariffs for a pet in the selected tenant", async () => {

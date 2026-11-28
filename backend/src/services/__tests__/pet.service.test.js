@@ -146,6 +146,7 @@ describe("updatePet", () => {
       where: { id: "pet-1" },
       data: {
         name: "Firulais",
+        type: undefined,
         breed: undefined,
         gender: undefined,
         birthDate: undefined,
