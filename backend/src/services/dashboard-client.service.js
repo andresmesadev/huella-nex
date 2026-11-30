@@ -113,6 +113,7 @@ const getClientById = async (clientId, tenantId) => {
     where: tenantId ? { id, tenantId } : { id },
     include: {
       pets: {
+        where: { archivedAt: null },
         orderBy: { createdAt: "desc" },
         select: {
           id: true,

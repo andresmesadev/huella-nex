@@ -12,7 +12,7 @@ export function useContactArchive(
   resource: "clients" | "pets",
   tenant: string | null,
   confirm: Confirm,
-  onChanged: () => void,
+  onChanged: (id: string) => void,
 ) {
   const { toast } = useToast();
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -40,7 +40,7 @@ export function useContactArchive(
         const payload = await response.json().catch(() => ({})) as { error?: string };
         throw new Error(payload.error ?? "No se pudo actualizar la ficha.");
       }
-      onChanged();
+      onChanged(id);
       toast(archived ? "Ficha archivada." : "Ficha restaurada.", "success");
     } catch (error) {
       toast(error instanceof Error ? error.message : "No se pudo actualizar la ficha.", "error");

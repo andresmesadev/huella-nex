@@ -10,6 +10,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { NewAppointmentDialog } from "@/components/dashboard/new-appointment-dialog";
+import { useActionConfirmation } from "@/components/dashboard/action-confirmation";
+import { useContactArchive } from "@/components/dashboard/contact-archive-action";
 import { ProtectedDialog, SavedChangesStatus, useDialogEditGuard } from "@/components/dashboard/protected-dialog";
 import {
   DialogDescription,
@@ -98,6 +100,15 @@ function ClientSheetContent({ clientId, initialEdit = false, onUpdated, onNaviga
   const [appointmentPetId, setAppointmentPetId] = useState<string | undefined>();
   const dirty = Boolean(editing && client && (Object.keys(editForm) as (keyof typeof editForm)[]).some((field) => editForm[field] !== (client[field] ?? "")));
   const discard = useDialogEditGuard(dirty, saving);
+  const { confirm, confirmation } = useActionConfirmation();
+  const { busyId, changeArchive } = useContactArchive("pets", tenant, confirm, (id) => {
+    setClient((current) => current && {
+      ...current,
+      pets: current.pets.filter((pet) => pet.id !== id),
+    });
+    window.dispatchEvent(new CustomEvent("pets:refresh"));
+    onUpdated?.();
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -286,16 +297,32 @@ function ClientSheetContent({ clientId, initialEdit = false, onUpdated, onNaviga
                       <p className="text-sm text-muted-foreground">{formatPetType(pet.type)}{pet.breed ? ` · ${pet.breed}` : ""}</p><p className="mt-1 text-xs text-muted-foreground">{formatPetAge(pet.birthDate)}</p>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-2"><Button
-                    size="sm"
-                    variant="outline"
-                    className="h-11 min-h-11 w-full text-sm"
-                    disabled={dirty || saving}
-                    onClick={() => setExpedientePet(clientPetToDashboardPet(pet, { id: client.id, phone: client.phone, name: client.name, address: client.address, neighborhood: client.neighborhood }))}
-                  >
-                    Ver expediente
-                  </Button>
-                  <Button size="sm" variant="outline" className="h-11 min-h-11 w-full text-sm" disabled={dirty || saving || !access?.capabilities.schedule} onClick={() => { setAppointmentPetId(pet.id); setNewAppointment(true); }}>Nueva cita</Button></div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-11 text-sm"
+                      disabled={dirty || saving || busyId === pet.id}
+                      onClick={() => setExpedientePet(clientPetToDashboardPet(pet, { id: client.id, phone: client.phone, name: client.name, address: client.address, neighborhood: client.neighborhood }))}
+                    >
+                      Ver expediente
+                    </Button>
+                    <Button type="button" size="sm" variant="outline" className="h-11 text-sm" disabled={dirty || saving || busyId === pet.id || !access?.capabilities.schedule} onClick={() => { setAppointmentPetId(pet.id); setNewAppointment(true); }}>Nueva cita</Button>
+                    {access?.capabilities.administration && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-11 text-sm"
+                        aria-label={`Archivar mascota ${pet.name}`}
+                        disabled={dirty || saving || busyId !== null}
+                        onClick={() => void changeArchive(pet.id, pet.name, true)}
+                      >
+                        {busyId === pet.id ? "Archivando…" : "Archivar"}
+                      </Button>
+                    )}
+                  </div>
                 </li>
               ))}
             </ul>
@@ -323,6 +350,8 @@ function ClientSheetContent({ clientId, initialEdit = false, onUpdated, onNaviga
         <Button type="button" variant="outline" onClick={() => discard(() => setEditing(false))} disabled={saving}>Cancelar</Button>
         <Button type="submit" form="edit-client-form" disabled={saving}>{saving ? "Guardando…" : "Guardar cambios"}</Button>
       </FormDialogFooter>}
+
+      {confirmation}
 
       {/* Expediente de mascota inline */}
       {newAppointment && access?.capabilities.schedule && <NewAppointmentDialog initialDate={new Date().toLocaleDateString("en-CA", { timeZone: "America/Bogota" })} initialClientId={client.id} initialPetId={appointmentPetId} onClose={() => setNewAppointment(false)} onCreated={() => { setNewAppointment(false); setRefresh((value) => value + 1); onUpdated?.(); }} />}

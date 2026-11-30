@@ -67,6 +67,8 @@ test("Contact archive preserves history and keeps active lookup scoped", async (
     const archivedPet = (await change(petPath, true).expect(200)).body;
     assert(archivedPet.archivedAt);
     assert.deepEqual((await change(petPath, true).expect(200)).body, archivedPet);
+    const clientAfterPetArchive = (await api.get(clientPath).expect(200)).body;
+    assert.deepEqual(clientAfterPetArchive.pets.map(p => p.id), [sibling.id]);
     const quickBeforeOwnerArchive = (await api.get("/clients").query({ search: "Fixture archive", limit: 8 }).expect(200)).body;
     assert.deepEqual(quickBeforeOwnerArchive[0].pets.map(p => p.id), [sibling.id]);
 
@@ -101,6 +103,7 @@ test("Contact archive preserves history and keeps active lookup scoped", async (
     assert.deepEqual((await api.get("/pets").expect(200)).body.data.map(p => p.id), [sibling.id]);
     await change(petPath, false).expect(200, { archivedAt: null });
     assert((await api.get("/pets").expect(200)).body.data.some(p => p.id === pet.id));
+    assert((await api.get(clientPath).expect(200)).body.pets.some(p => p.id === pet.id));
   } finally {
     try {
       await prisma.$transaction(async tx => {
