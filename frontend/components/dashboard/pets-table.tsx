@@ -163,6 +163,42 @@ export function PetsTable({
 
   const { busyId, changeArchive } = useContactArchive("pets", tenant, confirm, () => { void loadPets(); });
 
+  function petRemovalAction(pet: DashboardPet) {
+    if (!access?.capabilities.administration) return null;
+    if (showArchived) {
+      if (pet.ownerArchived) {
+        return <span className="text-xs text-muted-foreground">Restaura al propietario primero</span>;
+      }
+      return (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="min-h-11"
+          disabled={busyId !== null}
+          aria-label={`Restaurar mascota ${pet.name}`}
+          onClick={() => void changeArchive(pet.id, pet.name, false)}
+        >
+          Restaurar
+        </Button>
+      );
+    }
+    return (
+      <Button
+        type="button"
+        variant="destructive"
+        size="sm"
+        className="min-h-11"
+        aria-label={`Eliminar mascota ${pet.name}`}
+        disabled={deleting === pet.id}
+        onClick={(event) => void handleDeletePet(event, pet)}
+      >
+        <Trash2 aria-hidden="true" />
+        Eliminar
+      </Button>
+    );
+  }
+
   const handleSelectPet = (pet: DashboardPet, edit = false) => {
     setInitialEdit(edit);
     setSelectedPet(pet);
@@ -266,16 +302,22 @@ export function PetsTable({
             <EmptyState icon={<PawPrint className="h-7 w-7" />} title={showArchived ? "No hay mascotas archivadas" : "No hay mascotas registradas"} description={showArchived ? "Las fichas que archives aparecerán aquí." : "Agrega una mascota y vincúlala a su propietario desde Nueva mascota."} />
           ) : (
             <>
-            <div className="space-y-3 xl:hidden [&_button]:min-h-11">{pets.map((pet) => <article key={pet.id} className="min-w-0 rounded-xl border p-4 [overflow-wrap:anywhere]"><h3 className="font-semibold">{getPetEmoji(pet.type)} {pet.name}</h3><p className="text-sm text-muted-foreground">{formatPetType(pet.type)} · {pet.breed || "Raza sin registrar"}</p><p className="mt-2 text-sm">Propietario: {pet.owner.name || "Sin nombre"}</p><p className="text-sm text-muted-foreground">{formatPhone(pet.owner.phone)}</p><p className="mt-2 text-xs text-muted-foreground">{access?.capabilities.clinical ? `${pet._count.medicalRecords ?? 0} registros · ` : ""}{pet._count.appointments} citas</p><div className="mt-3 flex flex-wrap gap-2"><Button variant="outline" onClick={() => handleSelectPet(pet)}>Ver ficha</Button><Button variant="outline" onClick={() => handleSelectPet(pet, true)}>Editar</Button>{access?.capabilities.administration && (
-                    showArchived && pet.ownerArchived
-                      ? <span className="text-xs text-muted-foreground">Restaura al propietario primero</span>
-                      : <Button type="button" variant="ghost" className="min-h-11" disabled={busyId !== null}
-                      aria-label={(showArchived ? "Restaurar mascota " : "Archivar mascota ") + pet.name}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void changeArchive(pet.id, pet.name, !showArchived);
-                      }}>{showArchived ? "Restaurar" : "Archivar"}</Button>
-                  )}{!showArchived && access?.capabilities.administration && <Button variant="ghost" aria-label={`Eliminar mascota ${pet.name}`} disabled={deleting === pet.id} onClick={(e) => handleDeletePet(e, pet)}><Trash2 className="h-4 w-4" /></Button>}</div></article>)}</div>
+            <div className="space-y-3 xl:hidden">
+              {pets.map((pet) => (
+                <article key={pet.id} className="min-w-0 rounded-xl border p-4 [overflow-wrap:anywhere]">
+                  <h3 className="font-semibold">{getPetEmoji(pet.type)} {pet.name}</h3>
+                  <p className="text-sm text-muted-foreground">{formatPetType(pet.type)} · {pet.breed || "Raza sin registrar"}</p>
+                  <p className="mt-2 text-sm">Propietario: {pet.owner.name || "Sin nombre"}</p>
+                  <p className="text-sm text-muted-foreground">{formatPhone(pet.owner.phone)}</p>
+                  <p className="mt-2 text-xs text-muted-foreground">{access?.capabilities.clinical ? `${pet._count.medicalRecords ?? 0} registros · ` : ""}{pet._count.appointments} citas</p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => handleSelectPet(pet)}>Ver ficha</Button>
+                    <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => handleSelectPet(pet, true)}>Editar</Button>
+                    {petRemovalAction(pet)}
+                  </div>
+                </article>
+              ))}
+            </div>
             <div className="hidden overflow-x-auto xl:block">
             <Table className="table-fixed [&_td]:whitespace-normal [&_td]:[overflow-wrap:anywhere]">
               <TableHeader>
@@ -334,24 +376,7 @@ export function PetsTable({
                         >
                           <Pencil className="h-4 w-4" /> Editar
                         </button>
-{access?.capabilities.administration && (
-                    showArchived && pet.ownerArchived
-                      ? <span className="text-xs text-muted-foreground">Restaura al propietario primero</span>
-                      : <Button type="button" variant="ghost" className="min-h-11" disabled={busyId !== null}
-                      aria-label={(showArchived ? "Restaurar mascota " : "Archivar mascota ") + pet.name}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void changeArchive(pet.id, pet.name, !showArchived);
-                      }}>{showArchived ? "Restaurar" : "Archivar"}</Button>
-                  )}
-                        {!showArchived && access?.capabilities.administration && <button
-                          title="Eliminar mascota"
-                          disabled={deleting === pet.id}
-                          onClick={(e) => handleDeletePet(e, pet)}
-                          className="inline-flex h-11 w-11 items-center justify-center rounded text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors disabled:opacity-50"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>}
+                        {petRemovalAction(pet)}
                       </div>
                     </TableCell>
                   </TableRow>
