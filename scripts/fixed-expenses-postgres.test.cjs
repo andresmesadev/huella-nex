@@ -35,9 +35,11 @@ test("Fixed expenses schedule real dates and confirm only one active payment", a
     for (const id of ids) {
       await prisma.tenant.create({ data: { id, slug: "fixed-" + id, name: "Fixed expense fixture", phone: "fixed-" + id } });
     }
-    const staff = await prisma.staff.create({ data: { tenantId, name: "Persona ficticia", role: "receptionist" } });
+    const staff = await prisma.staff.create({ data: { tenantId, name: "Persona ficticia", role: "receptionist", contractType: "fixed" } });
+    const serviceStaff = await prisma.staff.create({ data: { tenantId, name: "Por prestación", role: "groomer", contractType: "service", commissionRate: 0.5 } });
+    await prisma.staff.create({ data: { tenantId, name: "Personal inactivo", role: "receptionist", contractType: "fixed", active: false } });
     const salary = {
-      id: randomUUID(), staffId: staff.id, category: "salary", amount: 500000,
+      id: randomUUID(), staffId: staff.id, category: "salary", amount: 2200000,
       frequency: "semimonthly", firstDay: 15, secondDay: 31, startsOn: "2024-02-01",
     };
     const utilities = {
@@ -45,7 +47,10 @@ test("Fixed expenses schedule real dates and confirm only one active payment", a
       frequency: "monthly", firstDay: 30, startsOn: "2025-02-01",
     };
     await client(tenantId, "receptionist").get(expensePath).expect(403);
+    await api.post(expensePath).send({ ...utilities, category: "software" }).expect(400);
     await client(otherTenant).post(expensePath).send(salary).expect(400);
+    await api.post(expensePath).send({ ...salary, staffId: serviceStaff.id }).expect(400);
+    await api.post(expensePath).send({ ...salary, amount: 0.01 }).expect(400);
     await api.post(expensePath).send({ ...salary, startsOn: "2024-02-30" }).expect(400);
     await api.post(expensePath).send({ ...salary, firstDay: 16 }).expect(400);
     await api.post(expensePath).send(salary).expect(201, { id: salary.id });
@@ -54,11 +59,27 @@ test("Fixed expenses schedule real dates and confirm only one active payment", a
     await api.get(expensePath).query({ month: "2025-13" }).expect(400);
 
     const leap = (await api.get(expensePath).query({ month: "2024-02" }).expect(200)).body;
+    assert.deepEqual(leap.staff, [{ id: staff.id, name: staff.name }]);
     assert.deepEqual(leap.installments.map(row => row.dueOn), ["2024-02-15", "2024-02-29"]);
+    assert.deepEqual(leap.installments.map(row => row.expectedAmount), [1100000, 1100000]);
     assert(leap.installments.every(row => row.description === "Sueldo de Persona ficticia" && row.payment === null));
     const normal = (await api.get(expensePath).query({ month: "2025-02" }).expect(200)).body;
     assert.deepEqual(normal.installments.map(row => row.dueOn), ["2025-02-15", "2025-02-28", "2025-02-28"]);
     assert.equal(await prisma.expense.count({ where: tenantFilter }), 0);
+
+    const legacy = await prisma.fixedExpense.create({ data: {
+      ...salary, id: randomUUID(), tenantId, description: "Sueldo anterior",
+      startsOn: civilDateLabel("2025-03-01"), amount: 180000,
+    } });
+    const oddSalary = { ...salary, id: randomUUID(), startsOn: "2025-03-01", amount: 2200000.01 };
+    const monthlySalary = { ...salary, id: randomUUID(), startsOn: "2025-03-15", frequency: "monthly" };
+    await api.post(expensePath).send(oddSalary).expect(201);
+    await api.post(expensePath).send(monthlySalary).expect(201);
+    const march = (await api.get(expensePath).query({ month: "2025-03" }).expect(200)).body;
+    const installmentsFor = id => march.installments.filter(row => row.scheduleId === id).map(row => row.expectedAmount);
+    assert.deepEqual(installmentsFor(legacy.id), [180000, 180000]);
+    assert.deepEqual(installmentsFor(oddSalary.id), [1100000, 1100000.01]);
+    assert.deepEqual(installmentsFor(monthlySalary.id), [2200000]);
 
     const path = expensePath + "/" + salary.id + "/pay";
     const payment = { id: randomUUID(), dueOn: "2024-02-29", paidOn: today, amount: 550000, paymentMethod: "transfer" };
@@ -94,10 +115,31 @@ test("Fixed expenses schedule real dates and confirm only one active payment", a
       api.post(path).send({ ...another, id: randomUUID() }),
     ]);
     assert.deepEqual(competing.map(response => response.status).sort(), [201, 409]);
-    await api.post(expensePath + "/" + salary.id + "/stop").expect(200);
-    const afterStop = (await api.get(expensePath).query({ month: "2024-02" }).expect(200)).body;
-    assert.equal(afterStop.installments.find(row => row.dueOn === payment.dueOn).payment.id, correction.id);
-    assert(!afterStop.schedules.some(row => row.id === salary.id));
+    const salaryPath = expensePath + "/" + salary.id;
+    await client(tenantId, "receptionist").delete(salaryPath).expect(403);
+    await client(otherTenant).delete(salaryPath).expect(200);
+    assert.equal(await prisma.fixedExpense.count({ where: { tenantId, id: salary.id } }), 1);
+    await api.delete(salaryPath).expect(200, { id: salary.id });
+    await api.delete(salaryPath).expect(200, { id: salary.id });
+    assert.equal(await prisma.fixedExpense.count({ where: { tenantId, id: salary.id } }), 0);
+    const priorPayments = await prisma.expense.findMany({ where: { tenantId, deletedFixedExpenseId: salary.id } });
+    assert.equal(priorPayments.length, 3);
+    assert(priorPayments.every(row => row.fixedExpenseId === null && row.fixedExpenseDueOn));
+    assert.equal(priorPayments.find(row => row.id === payment.id).status, "voided");
+    const afterRemoval = (await api.get(expensePath).query({ month: "2024-02" }).expect(200)).body;
+    assert.equal(afterRemoval.installments.length, 2);
+    assert.equal(afterRemoval.installments.find(row => row.dueOn === payment.dueOn).payment.id, correction.id);
+    assert(!afterRemoval.schedules.some(row => row.id === salary.id));
+    const correctedCashbox = (await api.get("/metrics/cashbox").query({ date: today }).expect(200)).body;
+    assert.equal(correctedCashbox.totalExpenses, 1060000);
+    assert(correctedCashbox.expenses.every(row => row.fixedExpenseId === salary.id));
+    await api.post(path).send(correction).expect(200);
+    await api.post(path).send({ ...correction, id: randomUUID() }).expect(404);
+
+    await api.delete(expensePath + "/" + utilities.id).expect(200);
+    assert.equal(await prisma.fixedExpense.count({ where: { tenantId, id: utilities.id } }), 0);
+    const withoutUtilities = (await api.get(expensePath).query({ month: "2025-02" }).expect(200)).body;
+    assert(!withoutUtilities.installments.some(row => row.scheduleId === utilities.id));
   } finally {
     try {
       await prisma.$transaction([

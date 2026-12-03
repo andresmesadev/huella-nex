@@ -24,7 +24,7 @@ function mapExpense(e) {
     category: e.category,
     description: e.description,
     amount: Number(e.amount),
-    fixedExpenseId: e.fixedExpenseId ?? null,
+    fixedExpenseId: e.fixedExpenseId ?? e.deletedFixedExpenseId ?? null,
     paymentMethod: e.paymentMethod,
     notes: e.notes ?? null,
     createdAt: e.createdAt.toISOString(),
@@ -78,13 +78,13 @@ router.post("/fixed-expenses", async (req, res) => {
   }
 });
 
-router.post("/fixed-expenses/:id/stop", async (req, res) => {
+router.delete("/fixed-expenses/:id", async (req, res) => {
   try {
-    res.json(await fixedExpenses.stop(req.tenant.tenantId, req.params.id));
+    res.json(await fixedExpenses.remove({ tenantId: req.tenant.tenantId, id: req.params.id }));
   } catch (error) {
     if (!mapExpenseDomainError(res, error)) {
-      console.error("[Dashboard] Fixed expense stop failed:", error.code || error.name);
-      res.status(503).json({ error: "No se pudo suspender el gasto fijo." });
+      console.error("[Dashboard] Fixed expense deletion failed:", error.code || error.name);
+      res.status(503).json({ error: "No se pudo eliminar el gasto fijo. Puedes reintentar." });
     }
   }
 });
@@ -273,7 +273,7 @@ router.get("/metrics/cashbox", async (req, res) => {
       })),
       expenses: expenses.map((e) => ({
         id: e.id,
-        fixedExpenseId: e.fixedExpenseId ?? null,
+        fixedExpenseId: e.fixedExpenseId ?? e.deletedFixedExpenseId ?? null,
         responsible: e.responsible ?? null,
         category: e.category,
         description: e.description,

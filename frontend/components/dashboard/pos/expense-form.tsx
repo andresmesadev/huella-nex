@@ -14,6 +14,7 @@ import { expenseAmountError, isExpenseRecord, matchesExpense, pendingExpenseKey,
 import { expenseFormDirty } from "@/lib/expense-history";
 
 const METHODS = [{ value: "cash", icon: Banknote }, { value: "transfer", icon: Landmark }, { value: "card", icon: CreditCard }, { value: "other", icon: Wallet }] as const;
+const MANUAL_EXPENSE_CATEGORIES = EXPENSE_FORM_CATEGORIES.filter(category => category !== "salary" && category !== "rent");
 const textareaClass = "block w-full rounded-lg border bg-white px-3 py-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60";
 type FieldErrors = Partial<Record<"description" | "responsible" | "amount", string>>;
 
@@ -37,6 +38,8 @@ export function ExpenseForm({ scope, defaultResponsible, onDirtyChange }: { scop
   const busy = useRef(false);
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Bogota" });
   const cents = moneyInCents(amount);
+  const categoryAvailable = MANUAL_EXPENSE_CATEGORIES.some(value => value === category);
+  const summaryCategory = pending || categoryAvailable ? EXPENSE_CATEGORY_LABELS[category] : "Por seleccionar";
   const params = new URLSearchParams({ tab: "caja" });
   if (tenant) params.set("tenant", tenant);
   if (success) params.set("date", new Date(success.date).toLocaleDateString("en-CA", { timeZone: "America/Bogota" }));
@@ -78,7 +81,7 @@ export function ExpenseForm({ scope, defaultResponsible, onDirtyChange }: { scop
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy.current || pending || blocked || !ready || !scope || success) return;
+    if (busy.current || pending || blocked || !ready || !scope || success || !categoryAvailable) return;
     const issues: FieldErrors = {};
     if (!description.trim()) issues.description = "Describe en qué se gastó el dinero.";
     if (!responsible.trim()) issues.responsible = "Indica quién registra este gasto.";
@@ -168,15 +171,25 @@ export function ExpenseForm({ scope, defaultResponsible, onDirtyChange }: { scop
           <div><label htmlFor="expense-responsible" className="mb-2 block text-sm font-medium">Responsable <span className="text-muted-foreground">(obligatorio)</span></label><Input id="expense-responsible" required maxLength={200} value={responsible} onChange={event => { const value = event.target.value; setResponsible(value); if (value.trim()) setErrors(previous => ({ ...previous, responsible: undefined })); }} placeholder="Quién registra el gasto" aria-invalid={!!errors.responsible} aria-describedby={errors.responsible ? "expense-responsible-error" : undefined} />{errors.responsible && <p id="expense-responsible-error" className="mt-2 text-xs text-destructive">{errors.responsible}</p>}</div>
           <div><label htmlFor="expense-amount" className="mb-2 block text-sm font-medium">Monto (COP) <span className="text-muted-foreground">(obligatorio)</span></label><Input id="expense-amount" required inputMode="decimal" autoComplete="off" placeholder="Ej. 12500,50" value={amount} onChange={event => { const value = event.target.value; setAmount(value); if (!expenseAmountError(value)) setErrors(previous => ({ ...previous, amount: undefined })); }} aria-invalid={!!errors.amount} aria-describedby="expense-amount-hint expense-amount-error" /><p id="expense-amount-hint" className="mt-2 text-xs text-muted-foreground">Sin puntos de miles. Puedes usar coma o punto decimal.</p>{errors.amount && <p id="expense-amount-error" className="mt-2 text-xs text-destructive">{errors.amount}</p>}</div>
         </div></section>
-        <section className="rounded-2xl border bg-white p-5 sm:p-6"><h3 className="mb-4 font-semibold">Categoría del gasto</h3><div role="group" aria-label="Categoría del gasto" className="grid grid-cols-2 gap-2 xl:grid-cols-3">{EXPENSE_FORM_CATEGORIES.map(value => <Button key={value} type="button" variant={category === value ? "default" : "outline"} aria-pressed={category === value} onClick={() => setCategory(value)} className="h-auto min-h-11 justify-start whitespace-normal py-3 text-left">{EXPENSE_CATEGORY_LABELS[value]}</Button>)}</div></section>
+        <section className="rounded-2xl border bg-white p-5 sm:p-6">
+          <h3 id="expense-category-label" className="mb-4 font-semibold">Categoría del gasto</h3>
+          <div role="group" aria-labelledby="expense-category-label" className="grid grid-cols-2 gap-2">
+            {MANUAL_EXPENSE_CATEGORIES.map(value => (
+              <Button key={value} type="button" variant={category === value ? "default" : "outline"} aria-pressed={category === value}
+                onClick={() => setCategory(value)} className="h-auto min-h-11 whitespace-normal py-3 text-center">
+                {EXPENSE_CATEGORY_LABELS[value]}
+              </Button>
+            ))}
+          </div>
+        </section>
         <section className="rounded-2xl border bg-white p-5 sm:p-6"><h3 className="font-semibold">Medio utilizado para pagar</h3><p className="mt-1 text-sm text-muted-foreground">Selecciona cómo salió el dinero del negocio.</p><div role="group" aria-label="Medio utilizado para pagar" className="mt-4 grid grid-cols-2 gap-2">{METHODS.map(({ value, icon: Icon }) => <Button key={value} type="button" variant={method === value ? "default" : "outline"} aria-pressed={method === value} onClick={() => setMethod(value)} className="min-h-11"><Icon />{PAYMENT_METHOD_LABELS[value]}</Button>)}</div></section>
         <section className="rounded-2xl border bg-white p-5 sm:p-6"><label htmlFor="expense-notes" className="block font-semibold">Notas <span className="text-sm font-normal text-muted-foreground">(opcionales)</span></label><p className="mb-3 mt-1 text-sm text-muted-foreground">Proveedor, referencia del comprobante y observaciones del gasto.</p><textarea id="expense-notes" rows={4} maxLength={6000} className={textareaClass} placeholder="Ej. Proveedor y número de factura…" value={notes} onChange={event => setNotes(event.target.value)} /><p className="mt-2 text-right text-xs text-muted-foreground">{notes.length}/6000</p></section>
       </fieldset>
       <aside aria-label="Resumen del gasto" className="min-w-0 space-y-5 rounded-2xl border bg-white p-5 lg:sticky lg:top-28 sm:p-6">
         <div><h3 className="font-semibold">Revisa antes de guardar</h3><p className="mt-1 text-sm text-muted-foreground">Este registro se suma a los gastos del día.</p></div>
         <p aria-live="polite" className="wrap-anywhere text-3xl font-bold tabular-nums text-rose-700">{formatPosMoney((cents ?? 0) / 100)}</p>
-        <dl className="space-y-4 text-sm"><div><dt className="text-muted-foreground">Descripción</dt><dd className="mt-1 wrap-anywhere font-medium">{description.trim() || "Por completar"}</dd></div><div><dt className="text-muted-foreground">Responsable</dt><dd className="mt-1 wrap-anywhere">{responsible.trim() || "Por completar"}</dd></div><div><dt className="text-muted-foreground">Categoría</dt><dd>{EXPENSE_CATEGORY_LABELS[category]}</dd></div><div><dt className="text-muted-foreground">Medio de pago</dt><dd>{PAYMENT_METHOD_LABELS[method]}</dd></div><div><dt className="text-muted-foreground">Fecha de registro</dt><dd>{pending ? new Date(pending.command.date).toLocaleDateString("es-CO", { timeZone: "America/Bogota" }) : new Date(`${today}T12:00:00-05:00`).toLocaleDateString("es-CO", { timeZone: "America/Bogota" })}</dd></div></dl>
-        <Button type="submit" size="lg" className="min-h-12 w-full" disabled={locked}>{saving ? <Loader2 className="animate-spin" /> : <CheckCircle2 />}{saving ? "Guardando…" : "Registrar gasto"}</Button>
+        <dl className="space-y-4 text-sm"><div><dt className="text-muted-foreground">Descripción</dt><dd className="mt-1 wrap-anywhere font-medium">{description.trim() || "Por completar"}</dd></div><div><dt className="text-muted-foreground">Responsable</dt><dd className="mt-1 wrap-anywhere">{responsible.trim() || "Por completar"}</dd></div><div><dt className="text-muted-foreground">Categoría</dt><dd>{summaryCategory}</dd></div><div><dt className="text-muted-foreground">Medio de pago</dt><dd>{PAYMENT_METHOD_LABELS[method]}</dd></div><div><dt className="text-muted-foreground">Fecha de registro</dt><dd>{pending ? new Date(pending.command.date).toLocaleDateString("es-CO", { timeZone: "America/Bogota" }) : new Date(`${today}T12:00:00-05:00`).toLocaleDateString("es-CO", { timeZone: "America/Bogota" })}</dd></div></dl>
+        <Button type="submit" size="lg" className="min-h-12 w-full" disabled={locked || !categoryAvailable}>{saving ? <Loader2 className="animate-spin" /> : <CheckCircle2 />}{saving ? "Guardando…" : "Registrar gasto"}</Button>
         {dirty && <p role="status" className="text-xs text-warning">Datos sin guardar. Registra el gasto antes de salir.</p>}
         <Button asChild variant="outline" className="w-full"><Link href={cashHref}>Volver a caja</Link></Button>
       </aside>

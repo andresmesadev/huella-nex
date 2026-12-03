@@ -1496,6 +1496,7 @@ model FixedExpense {
   description  String
   category     String
   amount       Decimal  @db.Decimal(10, 2)
+  amountIsMonthly Boolean @default(false)
   frequency    String
   firstDay     Int
   secondDay    Int?
@@ -1520,6 +1521,7 @@ model Expense {
   notes         String?
   createdAt     DateTime @default(now())
   fixedExpenseId String?
+  deletedFixedExpenseId String?
   fixedExpenseDueOn DateTime? @db.Date
   fixedExpense FixedExpense? @relation(fields: [tenantId, fixedExpenseId], references: [tenantId, id], onDelete: Restrict)
 
@@ -1531,6 +1533,7 @@ model Expense {
 
   @@index([tenantId, date])
   @@index([fixedExpenseId, fixedExpenseDueOn])
+  @@index([tenantId, fixedExpenseDueOn])
   operationalReceipts ExecutionReceipt[]
   @@unique([tenantId, id], map: "Expense_tenant_id_key")
 }

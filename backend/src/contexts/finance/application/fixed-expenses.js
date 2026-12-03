@@ -1,7 +1,7 @@
 const { civilDateKey, civilDateLabel, civilDayBounds } = require("../../shared/business-day");
-const { EXPENSE_CATEGORIES } = require("../../shared/expense-categories");
 
 const PAYMENT_METHODS = ["cash", "transfer", "card", "other"];
+const FIXED_EXPENSE_CATEGORIES = ["rent", "salary", "utilities", "other"];
 
 class FixedExpenseError extends Error {
   constructor(message, status = 400) {
@@ -61,18 +61,34 @@ function mapPayment(payment) {
   };
 }
 
+function installmentAmount(schedule, dueOn) {
+  const amount = Number(schedule.amount);
+  if (!schedule.amountIsMonthly || schedule.frequency !== "semimonthly") return amount;
+  const monthlyCents = Math.round(amount * 100);
+  const firstHalf = Math.floor(monthlyCents / 2);
+  return (Number(dueOn.slice(-2)) <= 15 ? firstHalf : monthlyCents - firstHalf) / 100;
+}
+
+async function lockSchedule(tx, tenantId, id) {
+  const [schedule] = await tx.$queryRaw`SELECT "id" FROM "FixedExpense" WHERE "id" = ${id} AND "tenantId" = ${tenantId} FOR UPDATE`;
+  return schedule;
+}
+
 function buildFixedExpenses({ prisma, registerExpense, wrap, now = () => new Date() }) {
+  const fixedStaff = { active: true, contractType: "fixed" };
+
   async function list(tenantId, month) {
     const { start, end } = monthBounds(month);
     const payments = { status: "active", fixedExpenseDueOn: { gte: start, lte: end } };
-    const [schedules, staff] = await Promise.all([
+    const [schedules, staff, historicalPayments] = await prisma.$transaction([
       prisma.fixedExpense.findMany({
         where: { tenantId, OR: [{ endsOn: null }, { startsOn: { lte: end }, endsOn: { gte: start } }, { expenses: { some: payments } }] },
         orderBy: [{ description: "asc" }, { id: "asc" }],
         include: { expenses: { where: payments } },
       }),
-      prisma.staff.findMany({ where: { tenantId, active: true }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
-    ]);
+      prisma.staff.findMany({ where: { tenantId, ...fixedStaff }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+      prisma.expense.findMany({ where: { tenantId, ...payments, deletedFixedExpenseId: { not: null } } }),
+    ], { isolationLevel: "RepeatableRead" });
     const installments = schedules.flatMap(schedule => {
       const paid = new Map(schedule.expenses.map(payment => [payment.fixedExpenseDueOn.toISOString().slice(0, 10), mapPayment(payment)]));
       const dueDates = new Set([...datesForMonth(schedule, month, end), ...paid.keys()]);
@@ -81,16 +97,24 @@ function buildFixedExpenses({ prisma, registerExpense, wrap, now = () => new Dat
         description: schedule.description,
         category: schedule.category,
         dueOn,
-        expectedAmount: Number(schedule.amount),
+        expectedAmount: installmentAmount(schedule, dueOn),
         payment: paid.get(dueOn) ?? null,
       }));
     });
+    installments.push(...historicalPayments.map(payment => ({
+      scheduleId: payment.deletedFixedExpenseId,
+      description: payment.description,
+      category: payment.category,
+      dueOn: payment.fixedExpenseDueOn.toISOString().slice(0, 10),
+      expectedAmount: Number(payment.amount),
+      payment: mapPayment(payment),
+    })));
     installments.sort((a, b) => a.dueOn.localeCompare(b.dueOn) || a.description.localeCompare(b.description, "es"));
     return {
       staff,
       schedules: schedules.filter(row => !row.endsOn).map(row => ({
         id: row.id, description: row.description, category: row.category,
-        amount: Number(row.amount), firstDay: row.firstDay, secondDay: row.secondDay,
+        amount: Number(row.amount), amountIsMonthly: row.amountIsMonthly, firstDay: row.firstDay, secondDay: row.secondDay,
         frequency: row.frequency, startsOn: row.startsOn.toISOString().slice(0, 10),
       })),
       installments,
@@ -103,54 +127,61 @@ function buildFixedExpenses({ prisma, registerExpense, wrap, now = () => new Dat
     const existing = await prisma.fixedExpense.findUnique({ where, select: { id: true } });
     if (existing) return existing;
     const { category, firstDay, secondDay, frequency } = input;
-    if (!EXPENSE_CATEGORIES.includes(category)) throw new FixedExpenseError("Selecciona una categoría válida.");
+    if (!FIXED_EXPENSE_CATEGORIES.includes(category)) throw new FixedExpenseError("Selecciona Arriendo, Nómina, Servicios públicos u Otros gastos.");
     if (!Number.isInteger(firstDay) || firstDay < 1 || firstDay > 31) throw new FixedExpenseError("Ingresa un día entre 1 y 31.");
     if (frequency !== "monthly" && frequency !== "semimonthly") throw new FixedExpenseError("Selecciona una frecuencia válida.");
     if (frequency === "semimonthly" && (firstDay > 15 || !Number.isInteger(secondDay) || secondDay < 16 || secondDay > 31)) {
       throw new FixedExpenseError("Indica un día del 1 al 15 y otro del 16 al 31.");
     }
     const amount = requireAmount(input.amount);
+    const amountIsMonthly = category === "salary";
+    if (amountIsMonthly && frequency === "semimonthly" && amount < 0.02) {
+      throw new FixedExpenseError("Ingresa un valor mensual de al menos $0,02 para dividirlo en dos pagos.");
+    }
     const startsOn = requireDate(input.startsOn, "Ingresa una fecha de inicio válida.");
     let description = typeof input.description === "string" ? input.description.trim() : "";
     let staffId = null;
     if (category === "salary") {
       if (typeof input.staffId !== "string" || !input.staffId) throw new FixedExpenseError("Selecciona a la persona que recibe el sueldo.");
-      const staff = await prisma.staff.findFirst({ where: { id: input.staffId, tenantId, active: true }, select: { id: true, name: true } });
-      if (!staff) throw new FixedExpenseError("La persona seleccionada no está activa en este establecimiento.");
+      const staff = await prisma.staff.findFirst({
+        where: { id: input.staffId, tenantId, ...fixedStaff },
+        select: { id: true, name: true },
+      });
+      if (!staff) throw new FixedExpenseError("Selecciona una persona activa con contrato fijo de este establecimiento.");
       staffId = staff.id;
       description = "Sueldo de " + staff.name;
     }
     if (!description || description.length > 200) throw new FixedExpenseError("Escribe un concepto de hasta 200 caracteres.");
     return prisma.fixedExpense.upsert({
       where, update: {}, select: { id: true },
-      create: { id, tenantId, staffId, description, category, amount, frequency, firstDay, secondDay: frequency === "semimonthly" ? secondDay : null, startsOn },
+      create: { id, tenantId, staffId, description, category, amount, amountIsMonthly, frequency, firstDay, secondDay: frequency === "semimonthly" ? secondDay : null, startsOn },
     });
   }
 
-  async function stop(tenantId, id) {
-    const { count } = await prisma.fixedExpense.updateMany({
-      where: { tenantId, id, endsOn: null },
-      data: { endsOn: civilDateLabel(civilDateKey(now())) },
+  const remove = wrap(async ({ tenantId, id: inputId }, { tx }) => {
+    const id = requireId(inputId);
+    if (!await lockSchedule(tx, tenantId, id)) return { id };
+    await tx.expense.updateMany({
+      where: { tenantId, fixedExpenseId: id },
+      data: { fixedExpenseId: null, deletedFixedExpenseId: id },
     });
-    if (!count && !await prisma.fixedExpense.findFirst({ where: { tenantId, id }, select: { id: true } })) {
-      throw new FixedExpenseError("Gasto fijo no encontrado.", 404);
-    }
+    await tx.fixedExpense.delete({ where: { tenantId_id: { tenantId, id } } });
     return { id };
-  }
+  });
 
   const payTransaction = wrap(async ({ tenantId, id, input, responsible }, ctx) => {
     const paymentId = requireId(input.id);
     const dueOn = requireDate(input.dueOn, "El vencimiento no es válido.");
     const previous = await ctx.tx.expense.findFirst({ where: { tenantId, id: paymentId } });
     if (previous) {
-      if (previous.fixedExpenseId !== id || previous.fixedExpenseDueOn?.getTime() !== dueOn.getTime()) {
+      const originalScheduleId = previous.fixedExpenseId ?? previous.deletedFixedExpenseId;
+      if (originalScheduleId !== id || previous.fixedExpenseDueOn?.getTime() !== dueOn.getTime()) {
         throw new FixedExpenseError("Este identificador pertenece a otro pago.", 409);
       }
       return { payment: mapPayment(previous), replayed: true };
     }
 
-    const [locked] = await ctx.tx.$queryRaw`SELECT "id" FROM "FixedExpense" WHERE "id" = ${id} AND "tenantId" = ${tenantId} FOR UPDATE`;
-    if (!locked) throw new FixedExpenseError("Gasto fijo no encontrado.", 404);
+    if (!await lockSchedule(ctx.tx, tenantId, id)) throw new FixedExpenseError("Gasto fijo no encontrado.", 404);
     const schedule = await ctx.tx.fixedExpense.findUniqueOrThrow({ where: { tenantId_id: { tenantId, id } } });
     const month = input.dueOn.slice(0, 7);
     if (!datesForMonth(schedule, month, monthBounds(month).end).includes(input.dueOn)) {
@@ -188,7 +219,7 @@ function buildFixedExpenses({ prisma, registerExpense, wrap, now = () => new Dat
     }
   }
 
-  return { list, create, stop, pay };
+  return { list, create, remove, pay };
 }
 
 module.exports = { buildFixedExpenses, datesForMonth, monthBounds, FixedExpenseError };
