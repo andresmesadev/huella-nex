@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { CalendarClock, Plus, Trash2, Wallet } from "lucide-react";
+import { CalendarClock, Pencil, Plus, Trash2, Wallet } from "lucide-react";
 import { useActionConfirmation } from "@/components/dashboard/action-confirmation";
 import { FormDialogBody, FormDialogContent, FormDialogFooter, FormDialogHeader, FormField, FormSection } from "@/components/dashboard/form-layout";
 import { FormSubmissionError } from "@/components/dashboard/form-feedback";
@@ -27,13 +27,14 @@ type Installment = {
 };
 type FixedExpenses = {
   staff: { id: string; name: string }[];
-  schedules: {
-    id: string; description: string; frequency: Frequency; amount: number; amountIsMonthly: boolean;
-    firstDay: number; secondDay: number | null; startsOn: string;
-  }[];
+  schedules: Schedule[];
   installments: Installment[];
 };
-type Editor = { id: string; row?: Installment };
+type Schedule = {
+  id: string; description: string; category: ExpenseCategory; frequency: Frequency; amount: number; amountIsMonthly: boolean;
+  firstDay: number; secondDay: number | null; startsOn: string; editableFrom: string | null;
+};
+type Editor = { id: string; row?: Installment; schedule?: Schedule };
 const FIXED_EXPENSE_LABELS: Partial<Record<ExpenseCategory, string>> = {
   rent: "Arriendo",
   salary: "Nómina",
@@ -54,7 +55,27 @@ function monthNumber(date: string) {
   return year * 12 + month;
 }
 
-function describeSchedule(schedule: FixedExpenses["schedules"][number]) {
+function firstDateOnOrAfter(start: string, day: number) {
+  const [year, month] = start.split("-").map(Number);
+  function inMonth(offset: number) {
+    const lastDay = new Date(Date.UTC(year, month + offset, 0)).getUTCDate();
+    return new Date(Date.UTC(year, month + offset - 1, Math.min(day, lastDay))).toISOString().slice(0, 10);
+  }
+  const payment = inMonth(0);
+  return payment < start ? inMonth(1) : payment;
+}
+
+function editDates(schedule?: Schedule) {
+  if (!schedule) return { startsOn: "", first: "", second: "" };
+  const startsOn = schedule.editableFrom && schedule.editableFrom > schedule.startsOn ? schedule.editableFrom : schedule.startsOn;
+  return {
+    startsOn,
+    first: firstDateOnOrAfter(startsOn, schedule.firstDay),
+    second: schedule.secondDay === null ? "" : firstDateOnOrAfter(startsOn, schedule.secondDay),
+  };
+}
+
+function describeSchedule(schedule: Schedule) {
   const day = (value: number) => value === 31 ? "último día" : String(value);
   return schedule.secondDay === null
     ? "Mensual · " + day(schedule.firstDay)
@@ -93,7 +114,11 @@ export function FixedExpensesWorkspace({ today }: { today: string }) {
   const readError = loadingError?.url === listUrl ? loadingError.error : "";
   const monthly = frequency === "monthly";
   const salary = category === "salary";
-  const monthlyPayDay = Number(monthlyPayDate.slice(-2));
+  const editing = editor?.schedule;
+  const initialDates = editDates(editing);
+  const dateMinimum = editing?.editableFrom ?? "2000-01-01";
+  const sameMonthlyDate = editing?.frequency === "monthly" && monthlyPayDate === initialDates.first;
+  const monthlyPayDay = sameMonthlyDate ? editing.firstDay : Number(monthlyPayDate.slice(-2));
   const monthlyDateHint = monthlyPayDay === 31
     ? "Se repite el último día de cada mes."
     : monthlyPayDay > 0
@@ -116,15 +141,20 @@ export function FixedExpensesWorkspace({ today }: { today: string }) {
     return () => request.abort();
   }, [listUrl, revision]);
 
-  function openEditor(trigger: HTMLButtonElement, row?: Installment) {
+  function openEditor(trigger: HTMLButtonElement, { row, schedule }: Omit<Editor, "id"> = {}) {
     editorTrigger.current = trigger;
     setError("");
     setStatus("");
-    setCategory("rent");
-    setFrequency("monthly");
-    setMonthlyPayDate("");
-    setAmount(row ? String(row.expectedAmount) : "");
-    setEditor({ id: crypto.randomUUID(), row });
+    setCategory(schedule?.category ?? "rent");
+    setFrequency(schedule?.frequency ?? "monthly");
+    setMonthlyPayDate(schedule?.frequency === "monthly" ? editDates(schedule).first : "");
+    if (schedule) {
+      const legacySalary = schedule.category === "salary" && schedule.frequency === "semimonthly" && !schedule.amountIsMonthly;
+      setAmount(String(legacySalary ? Math.round(schedule.amount * 100) * 2 / 100 : schedule.amount));
+    } else {
+      setAmount(row ? String(row.expectedAmount) : "");
+    }
+    setEditor({ id: crypto.randomUUID(), row, schedule });
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -141,8 +171,10 @@ export function FixedExpensesWorkspace({ today }: { today: string }) {
     const firstPayDate = String(values.get("firstPayDate") ?? "");
     const secondPayDate = String(values.get("secondPayDate") ?? "");
     const salaryQuincenas = !row && salary && !monthly;
-    const firstPayDay = Number(firstPayDate.slice(-2));
-    const secondPayDay = Number(secondPayDate.slice(-2));
+    const firstDateUnchanged = editing?.frequency === "semimonthly" && firstPayDate === initialDates.first;
+    const secondDateUnchanged = editing?.frequency === "semimonthly" && secondPayDate === initialDates.second;
+    const firstPayDay = firstDateUnchanged ? editing.firstDay : Number(firstPayDate.slice(-2));
+    const secondPayDay = secondDateUnchanged && editing.secondDay !== null ? editing.secondDay : Number(secondPayDate.slice(-2));
     if (salaryQuincenas) {
       if (!firstPayDay || firstPayDay > 15 || secondPayDay < 16) {
         setError("Elige una fecha del 1 al 15 y otra del 16 al último día del mes.");
@@ -158,6 +190,12 @@ export function FixedExpensesWorkspace({ today }: { today: string }) {
         return;
       }
     }
+    let startsOn = String(values.get("startsOn") ?? "");
+    if (monthly) {
+      startsOn = sameMonthlyDate ? initialDates.startsOn : monthlyPayDate;
+    } else if (salaryQuincenas) {
+      startsOn = firstDateUnchanged && secondDateUnchanged ? initialDates.startsOn : [firstPayDate, secondPayDate].sort()[0];
+    }
     const request = row ? {
       id: editor.id, amount: cents / 100, dueOn: row.dueOn,
       paidOn: values.get("paidOn"), paymentMethod: values.get("paymentMethod"),
@@ -167,17 +205,15 @@ export function FixedExpensesWorkspace({ today }: { today: string }) {
       staffId: values.get("staffId"),
       firstDay: monthly ? monthlyPayDay : salaryQuincenas ? firstPayDay : Number(values.get("firstDay")),
       secondDay: monthly ? null : salaryQuincenas ? secondPayDay : Number(values.get("secondDay")),
-      startsOn: monthly ? monthlyPayDate : salaryQuincenas
-        ? [firstPayDate, secondPayDate].sort()[0]
-        : String(values.get("startsOn")),
+      startsOn,
     };
     setSaving(true);
     try {
-      const path = row ? "/" + encodeURIComponent(row.scheduleId) + "/pay" : "";
+      const path = row ? "/" + encodeURIComponent(row.scheduleId) + "/pay" : editing ? "/" + encodeURIComponent(editing.id) : "";
       const result = await jsonResponse(await fetch(endpoint + path + tenantScope, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request),
+        method: editing ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request),
       }));
-      if ("startsOn" in request && request.startsOn) {
+      if (!editing && "startsOn" in request && request.startsOn) {
         const startMonth = request.startsOn.slice(0, 7);
         setMonth(startMonth);
         setMonthInput(startMonth);
@@ -185,11 +221,11 @@ export function FixedExpensesWorkspace({ today }: { today: string }) {
       setEditor(null);
       setStatus(row
         ? result.status === "voided" ? "Ese pago ya fue anulado. El vencimiento sigue pendiente." : "Pago registrado por " + formatPosMoney(result.amount) + "."
-        : "Gasto fijo programado.");
+        : editing ? "Gasto fijo actualizado." : "Gasto fijo programado.");
       setRevision(current => current + 1);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "No se pudo confirmar la operación.");
-      if (row) setRevision(current => current + 1);
+      if (row || editing) setRevision(current => current + 1);
     } finally {
       setSaving(false);
     }
@@ -224,7 +260,7 @@ export function FixedExpensesWorkspace({ today }: { today: string }) {
   const cents = moneyInCents(amount);
   const firstHalf = Math.floor((cents ?? 0) / 2);
   const monthlyDate = <FormField key="monthly" id={inputId + "-monthly-date"} label="Día de pago" hint={monthlyDateHint}>
-    <Input id={inputId + "-monthly-date"} name="monthlyPayDate" type="date" min="2000-01-01" max="9999-12-31" value={monthlyPayDate} onChange={event => setMonthlyPayDate(event.target.value)} aria-describedby={monthlyDateHint ? inputId + "-monthly-date-hint" : undefined} required />
+    <Input id={inputId + "-monthly-date"} name="monthlyPayDate" type="date" min={dateMinimum} max="9999-12-31" value={monthlyPayDate} onChange={event => setMonthlyPayDate(event.target.value)} aria-describedby={monthlyDateHint ? inputId + "-monthly-date-hint" : undefined} required />
   </FormField>;
 
   return <section className="space-y-4" aria-label="Gastos fijos">
@@ -261,7 +297,7 @@ export function FixedExpensesWorkspace({ today }: { today: string }) {
               <div className="flex flex-wrap items-center gap-3">
                 <span className="font-semibold tabular-nums">{formatPosMoney(row.payment?.amount ?? row.expectedAmount)}</span>
                 <Badge variant={row.payment ? "secondary" : "outline"}>{row.payment ? "Pagado" : "Pendiente"}</Badge>
-                {!row.payment && <Button type="button" variant="outline" disabled={saving} onClick={event => openEditor(event.currentTarget, row)}>Registrar pago</Button>}
+                {!row.payment && <Button type="button" variant="outline" disabled={saving} onClick={event => openEditor(event.currentTarget, { row })}>Registrar pago</Button>}
               </div>
             </li>
           ))}
@@ -275,8 +311,12 @@ export function FixedExpensesWorkspace({ today }: { today: string }) {
               <div className="min-w-0"><p className="wrap-anywhere font-semibold">{schedule.description}</p>
                 <p className="text-sm text-muted-foreground">{describeSchedule(schedule)} · {formatPosMoney(schedule.amount)} {schedule.amountIsMonthly ? "al mes" : "por pago"} · Desde {formatDate(schedule.startsOn)}</p>
               </div>
-              <Button type="button" variant="destructive" disabled={saving} aria-label={"Eliminar " + schedule.description}
-                onClick={() => void removeSchedule(schedule.id, schedule.description)}><Trash2 aria-hidden="true" /> Eliminar</Button>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" disabled={saving} aria-label={"Editar " + schedule.description}
+                  onClick={event => openEditor(event.currentTarget, { schedule })}><Pencil aria-hidden="true" /> Editar</Button>
+                <Button type="button" variant="destructive" disabled={saving} aria-label={"Eliminar " + schedule.description}
+                  onClick={() => void removeSchedule(schedule.id, schedule.description)}><Trash2 aria-hidden="true" /> Eliminar</Button>
+              </div>
             </li>
           ))}
         </ul>
@@ -302,10 +342,10 @@ export function FixedExpensesWorkspace({ today }: { today: string }) {
               {editor.row ? <Wallet className="size-5" /> : <CalendarClock className="size-5" />}
             </span>
             <div className="min-w-0 space-y-1">
-              <DialogTitle>{editor.row ? "Registrar pago" : "Nuevo gasto fijo"}</DialogTitle>
+              <DialogTitle>{editor.row ? "Registrar pago" : editing ? "Editar gasto fijo" : "Nuevo gasto fijo"}</DialogTitle>
               <DialogDescription className="wrap-anywhere">{editor.row
                 ? editor.row.description + " · Vence el " + formatDate(editor.row.dueOn)
-                : "Programa los vencimientos y confirma cada pago al realizarlo."}</DialogDescription>
+                : editing?.description ?? "Programa los vencimientos y confirma cada pago al realizarlo."}</DialogDescription>
             </div>
           </div>
         </FormDialogHeader>
@@ -316,19 +356,22 @@ export function FixedExpensesWorkspace({ today }: { today: string }) {
               <FormSection title={editor.row ? "Datos del pago" : "Datos del gasto"} className="pt-2">
                 <div className="grid items-end gap-x-4 gap-y-3 sm:grid-cols-2">
                   {!editor.row && <>
-                    <FormField id={inputId + "-category"} label="Categoría" className={category === "rent" ? "sm:col-span-2" : undefined}>
+                    {editing ? <div>
+                      <p className="text-sm font-semibold">Categoría</p>
+                      <p className="mt-2 text-sm">{FIXED_EXPENSE_LABELS[category] ?? EXPENSE_CATEGORY_LABELS[category]}</p>
+                    </div> : <FormField id={inputId + "-category"} label="Categoría" className={category === "rent" ? "sm:col-span-2" : undefined}>
                       <NativeSelect id={inputId + "-category"} name="category" value={category} onChange={event => setCategory(event.target.value as ExpenseCategory)}>
                         {Object.entries(FIXED_EXPENSE_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
                       </NativeSelect>
-                    </FormField>
-                    {category === "salary" && <FormField id={inputId + "-staff"} label="Persona">
+                    </FormField>}
+                    {category === "salary" && !editing && <FormField id={inputId + "-staff"} label="Persona">
                       <NativeSelect id={inputId + "-staff"} name="staffId" required defaultValue="">
                         <option value="" disabled>{data?.staff.length ? "Selecciona a la persona" : "No hay personal activo con contrato fijo"}</option>
                         {data?.staff.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
                       </NativeSelect>
                     </FormField>}
                     {category !== "salary" && category !== "rent" && <FormField id={inputId + "-description"} label="Concepto">
-                      <Input id={inputId + "-description"} name="description" required maxLength={200} />
+                      <Input id={inputId + "-description"} name="description" defaultValue={editing?.description} required maxLength={200} />
                     </FormField>}
                   </>}
                   <FormField id={inputId + "-amount"} label={editor.row ? "Valor pagado (COP)" : monthly || salary ? "Valor mensual" : "Valor por quincena"}>
@@ -337,7 +380,7 @@ export function FixedExpensesWorkspace({ today }: { today: string }) {
                   {editor.row ? <FormField id={inputId + "-paid-on"} label="Fecha de pago">
                     <Input id={inputId + "-paid-on"} name="paidOn" type="date" defaultValue={today} max={today} required />
                   </FormField> : !salary && (monthly ? monthlyDate : <FormField key="semimonthly" id={inputId + "-starts-on"} label="Fecha de inicio">
-                    <Input id={inputId + "-starts-on"} name="startsOn" type="date" defaultValue={today} required />
+                    <Input id={inputId + "-starts-on"} name="startsOn" type="date" min={dateMinimum} max="9999-12-31" defaultValue={initialDates.startsOn || today} required />
                   </FormField>)}
                 </div>
               </FormSection>
@@ -349,6 +392,9 @@ export function FixedExpensesWorkspace({ today }: { today: string }) {
                   </label>)}
                 </div>
               </FormSection> : <FormSection title="Programación" className="space-y-3 pt-2">
+                {editing?.editableFrom && <p className="text-sm text-muted-foreground">
+                  Puedes programar los cambios a partir del {formatDate(editing.editableFrom)}. Los pagos registrados conservan sus datos.
+                </p>}
                 <fieldset className="grid grid-cols-2 gap-2">
                   <legend className="mb-2 text-sm font-semibold">Frecuencia de pago</legend>
                   <label className={choice}><input type="radio" name="frequency" value="monthly" checked={monthly} onChange={() => setFrequency("monthly")} /> Mensual</label>
@@ -358,10 +404,10 @@ export function FixedExpensesWorkspace({ today }: { today: string }) {
                 {salary && !monthly && <>
                   <div className="grid gap-4 sm:grid-cols-2">
                     <FormField id={inputId + "-first-pay"} label="Fecha de la primera quincena" hint="Del 1 al 15">
-                      <Input id={inputId + "-first-pay"} name="firstPayDate" type="date" min="2000-01-01" max="9999-12-31" aria-describedby={inputId + "-first-pay-hint"} required />
+                      <Input id={inputId + "-first-pay"} name="firstPayDate" type="date" min={dateMinimum} max="9999-12-31" defaultValue={editing?.secondDay ? initialDates.first : undefined} aria-describedby={inputId + "-first-pay-hint"} required />
                     </FormField>
                     <FormField id={inputId + "-second-pay"} label="Fecha de la segunda quincena" hint="Del 16 al último día del mes">
-                      <Input id={inputId + "-second-pay"} name="secondPayDate" type="date" min="2000-01-01" max="9999-12-31" aria-describedby={inputId + "-second-pay-hint"} required />
+                      <Input id={inputId + "-second-pay"} name="secondPayDate" type="date" min={dateMinimum} max="9999-12-31" defaultValue={initialDates.second} aria-describedby={inputId + "-second-pay-hint"} required />
                     </FormField>
                   </div>
                   <p className="text-sm text-muted-foreground">
@@ -374,10 +420,10 @@ export function FixedExpensesWorkspace({ today }: { today: string }) {
                 </>}
                 {!salary && !monthly && <div className="grid items-end gap-4 sm:grid-cols-2">
                   <FormField id={inputId + "-first-day"} label="Día de la primera quincena">
-                    <Input id={inputId + "-first-day"} name="firstDay" type="number" min={1} max={15} defaultValue={15} required />
+                    <Input id={inputId + "-first-day"} name="firstDay" type="number" min={1} max={15} defaultValue={editing?.secondDay ? editing.firstDay : 15} required />
                   </FormField>
                   <FormField id={inputId + "-second-day"} label="Día de la segunda quincena">
-                    <Input id={inputId + "-second-day"} name="secondDay" type="number" min={16} max={31} defaultValue={31} aria-describedby={inputId + "-day-hint"} required />
+                    <Input id={inputId + "-second-day"} name="secondDay" type="number" min={16} max={31} defaultValue={editing?.secondDay ?? 31} aria-describedby={inputId + "-day-hint"} required />
                   </FormField>
                   <p id={inputId + "-day-hint"} className="text-xs text-muted-foreground sm:col-span-2">El día 31 equivale al último día del mes.</p>
                 </div>}
@@ -387,7 +433,7 @@ export function FixedExpensesWorkspace({ today }: { today: string }) {
           <FormDialogFooter className="grid grid-cols-[auto_minmax(0,1fr)] items-center bg-muted/20 sm:flex sm:justify-end">
             <Button type="button" variant="outline" disabled={saving} onClick={() => { setEditor(null); setError(""); }}>Cancelar</Button>
             <Button type="submit" disabled={saving}>
-              {saving ? "Guardando…" : editor.row ? "Registrar pago" + (cents ? " de " + formatPosMoney(cents / 100) : "") : "Guardar gasto fijo"}
+              {saving ? "Guardando…" : editor.row ? "Registrar pago" + (cents ? " de " + formatPosMoney(cents / 100) : "") : editing ? "Guardar cambios" : "Guardar gasto fijo"}
             </Button>
           </FormDialogFooter>
         </form>

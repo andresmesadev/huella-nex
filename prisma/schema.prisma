@@ -1501,6 +1501,7 @@ model FixedExpense {
   firstDay     Int
   secondDay    Int?
   startsOn     DateTime @db.Date
+  editNotBefore DateTime? @db.Date
   endsOn       DateTime? @db.Date
   createdAt    DateTime @default(now())
   expenses     Expense[]

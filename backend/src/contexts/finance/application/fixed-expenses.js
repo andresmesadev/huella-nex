@@ -40,6 +40,35 @@ function monthBounds(month) {
   return { start, end };
 }
 
+function scheduleTerms(category, input) {
+  const { firstDay, secondDay, frequency } = input;
+  if (!Number.isInteger(firstDay) || firstDay < 1 || firstDay > 31) throw new FixedExpenseError("Ingresa un día entre 1 y 31.");
+  if (frequency !== "monthly" && frequency !== "semimonthly") throw new FixedExpenseError("Selecciona una frecuencia válida.");
+  if (frequency === "semimonthly" && (firstDay > 15 || !Number.isInteger(secondDay) || secondDay < 16 || secondDay > 31)) {
+    throw new FixedExpenseError("Indica un día del 1 al 15 y otro del 16 al 31.");
+  }
+  const amount = requireAmount(input.amount);
+  const amountIsMonthly = category === "salary";
+  if (amountIsMonthly && frequency === "semimonthly" && amount < 0.02) {
+    throw new FixedExpenseError("Ingresa un valor mensual de al menos $0,02 para dividirlo en dos pagos.");
+  }
+  const startsOn = requireDate(input.startsOn, "Ingresa una fecha de inicio válida.");
+  return { amount, amountIsMonthly, frequency, firstDay, secondDay: frequency === "semimonthly" ? secondDay : null, startsOn };
+}
+
+function requireDescription(value) {
+  const description = typeof value === "string" ? value.trim() : "";
+  if (!description || description.length > 200) throw new FixedExpenseError("Escribe un concepto de hasta 200 caracteres.");
+  return description;
+}
+
+function editableFrom(schedule, latestDueOn, today) {
+  if (!latestDueOn) return schedule.editNotBefore;
+  const nextMonth = new Date(Date.UTC(latestDueOn.getUTCFullYear(), latestDueOn.getUTCMonth() + 1, 1));
+  const currentMonth = monthBounds(today.slice(0, 7)).start;
+  return new Date(Math.max(nextMonth, currentMonth, schedule.editNotBefore ?? 0));
+}
+
 function datesForMonth(schedule, month, end) {
   const lastDay = end.getUTCDate();
   const days = schedule.secondDay === null ? [schedule.firstDay] : [schedule.firstDay, schedule.secondDay];
@@ -80,7 +109,7 @@ function buildFixedExpenses({ prisma, registerExpense, wrap, now = () => new Dat
   async function list(tenantId, month) {
     const { start, end } = monthBounds(month);
     const payments = { status: "active", fixedExpenseDueOn: { gte: start, lte: end } };
-    const [schedules, staff, historicalPayments] = await prisma.$transaction([
+    const [schedules, staff, historicalPayments, latestPayments] = await prisma.$transaction([
       prisma.fixedExpense.findMany({
         where: { tenantId, OR: [{ endsOn: null }, { startsOn: { lte: end }, endsOn: { gte: start } }, { expenses: { some: payments } }] },
         orderBy: [{ description: "asc" }, { id: "asc" }],
@@ -88,6 +117,11 @@ function buildFixedExpenses({ prisma, registerExpense, wrap, now = () => new Dat
       }),
       prisma.staff.findMany({ where: { tenantId, ...fixedStaff }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
       prisma.expense.findMany({ where: { tenantId, ...payments, deletedFixedExpenseId: { not: null } } }),
+      prisma.expense.groupBy({
+        by: ["fixedExpenseId"],
+        where: { tenantId, fixedExpense: { endsOn: null } },
+        _max: { fixedExpenseDueOn: true },
+      }),
     ], { isolationLevel: "RepeatableRead" });
     const installments = schedules.flatMap(schedule => {
       const paid = new Map(schedule.expenses.map(payment => [payment.fixedExpenseDueOn.toISOString().slice(0, 10), mapPayment(payment)]));
@@ -110,12 +144,15 @@ function buildFixedExpenses({ prisma, registerExpense, wrap, now = () => new Dat
       payment: mapPayment(payment),
     })));
     installments.sort((a, b) => a.dueOn.localeCompare(b.dueOn) || a.description.localeCompare(b.description, "es"));
+    const today = civilDateKey(now());
+    const latestDueBySchedule = new Map(latestPayments.map(row => [row.fixedExpenseId, row._max.fixedExpenseDueOn]));
     return {
       staff,
       schedules: schedules.filter(row => !row.endsOn).map(row => ({
         id: row.id, description: row.description, category: row.category,
         amount: Number(row.amount), amountIsMonthly: row.amountIsMonthly, firstDay: row.firstDay, secondDay: row.secondDay,
         frequency: row.frequency, startsOn: row.startsOn.toISOString().slice(0, 10),
+        editableFrom: editableFrom(row, latestDueBySchedule.get(row.id), today)?.toISOString().slice(0, 10) ?? null,
       })),
       installments,
     };
@@ -126,20 +163,10 @@ function buildFixedExpenses({ prisma, registerExpense, wrap, now = () => new Dat
     const where = { tenantId_id: { tenantId, id } };
     const existing = await prisma.fixedExpense.findUnique({ where, select: { id: true } });
     if (existing) return existing;
-    const { category, firstDay, secondDay, frequency } = input;
+    const { category } = input;
     if (!FIXED_EXPENSE_CATEGORIES.includes(category)) throw new FixedExpenseError("Selecciona Arriendo, Nómina, Servicios públicos u Otros gastos.");
-    if (!Number.isInteger(firstDay) || firstDay < 1 || firstDay > 31) throw new FixedExpenseError("Ingresa un día entre 1 y 31.");
-    if (frequency !== "monthly" && frequency !== "semimonthly") throw new FixedExpenseError("Selecciona una frecuencia válida.");
-    if (frequency === "semimonthly" && (firstDay > 15 || !Number.isInteger(secondDay) || secondDay < 16 || secondDay > 31)) {
-      throw new FixedExpenseError("Indica un día del 1 al 15 y otro del 16 al 31.");
-    }
-    const amount = requireAmount(input.amount);
-    const amountIsMonthly = category === "salary";
-    if (amountIsMonthly && frequency === "semimonthly" && amount < 0.02) {
-      throw new FixedExpenseError("Ingresa un valor mensual de al menos $0,02 para dividirlo en dos pagos.");
-    }
-    const startsOn = requireDate(input.startsOn, "Ingresa una fecha de inicio válida.");
-    let description = typeof input.description === "string" ? input.description.trim() : "";
+    const terms = scheduleTerms(category, input);
+    let description = input.description;
     let staffId = null;
     if (category === "salary") {
       if (typeof input.staffId !== "string" || !input.staffId) throw new FixedExpenseError("Selecciona a la persona que recibe el sueldo.");
@@ -151,21 +178,56 @@ function buildFixedExpenses({ prisma, registerExpense, wrap, now = () => new Dat
       staffId = staff.id;
       description = "Sueldo de " + staff.name;
     }
-    if (!description || description.length > 200) throw new FixedExpenseError("Escribe un concepto de hasta 200 caracteres.");
     return prisma.fixedExpense.upsert({
       where, update: {}, select: { id: true },
-      create: { id, tenantId, staffId, description, category, amount, amountIsMonthly, frequency, firstDay, secondDay: frequency === "semimonthly" ? secondDay : null, startsOn },
+      create: { id, tenantId, staffId, description: requireDescription(description), category, ...terms },
     });
   }
+
+  const update = wrap(async ({ tenantId, id: inputId, input }, { tx }) => {
+    const id = requireId(inputId);
+    if (!await lockSchedule(tx, tenantId, id)) throw new FixedExpenseError("Gasto fijo no encontrado.", 404);
+    const where = { tenantId_id: { tenantId, id } };
+    const schedule = await tx.fixedExpense.findUniqueOrThrow({ where });
+    if (schedule.endsOn) throw new FixedExpenseError("La programación cambió. Vuelve a abrir el gasto vigente.", 409);
+
+    const { category, staffId } = schedule;
+    const terms = scheduleTerms(category, input);
+    const description = category === "salary" || category === "rent"
+      ? schedule.description
+      : requireDescription(input.description);
+    const { _max: { fixedExpenseDueOn: lastDueOn } } = await tx.expense.aggregate({
+      where: { tenantId, fixedExpenseId: id },
+      _max: { fixedExpenseDueOn: true },
+    });
+    const boundary = editableFrom(schedule, lastDueOn, civilDateKey(now()));
+    if (boundary && terms.startsOn < boundary) {
+      throw new FixedExpenseError("Elige una fecha a partir de " + boundary.toISOString().slice(0, 10) + " para conservar los períodos anteriores.", 409);
+    }
+
+    const data = { ...terms, description };
+    if (!lastDueOn) return tx.fixedExpense.update({ where, data, select: { id: true } });
+
+    const nextId = requireId(input.id);
+    const endsOn = new Date(Date.UTC(boundary.getUTCFullYear(), boundary.getUTCMonth(), 0));
+    await tx.fixedExpense.update({ where, data: { endsOn } });
+    return tx.fixedExpense.create({
+      data: { ...data, id: nextId, tenantId, category, staffId, editNotBefore: boundary },
+      select: { id: true },
+    });
+  });
 
   const remove = wrap(async ({ tenantId, id: inputId }, { tx }) => {
     const id = requireId(inputId);
     if (!await lockSchedule(tx, tenantId, id)) return { id };
+    const where = { tenantId_id: { tenantId, id } };
+    const schedule = await tx.fixedExpense.findUniqueOrThrow({ where, select: { endsOn: true } });
+    if (schedule.endsOn) throw new FixedExpenseError("La programación cambió. Vuelve a consultar los gastos fijos.", 409);
     await tx.expense.updateMany({
       where: { tenantId, fixedExpenseId: id },
       data: { fixedExpenseId: null, deletedFixedExpenseId: id },
     });
-    await tx.fixedExpense.delete({ where: { tenantId_id: { tenantId, id } } });
+    await tx.fixedExpense.delete({ where });
     return { id };
   });
 
@@ -219,7 +281,7 @@ function buildFixedExpenses({ prisma, registerExpense, wrap, now = () => new Dat
     }
   }
 
-  return { list, create, remove, pay };
+  return { list, create, update, remove, pay };
 }
 
 module.exports = { buildFixedExpenses, datesForMonth, monthBounds, FixedExpenseError };

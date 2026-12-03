@@ -32,7 +32,7 @@ const INCLUDED = {
   InventoryReturnLine: 'id tenantId operationId transactionId transactionItemId productId quantity disposition reason recordedAt',
   Transaction: 'id tenantId userId petId appointmentId total paymentMethod cashAmount transferAmount recordedActorId recordedActorName recordedActorRole notes paidAt createdAt origin status voidedAt voidReason replacesTransactionId',
   TransactionItem: 'id transactionId description serviceId performedByStaffId appointmentComponent itemKind quantity unitPrice total tenantId productId productCodeSnapshot presentationSnapshot priceSourceSnapshot priceVersionSnapshot',
-  FixedExpense: 'id tenantId staffId description category amount amountIsMonthly frequency firstDay secondDay startsOn endsOn createdAt',
+  FixedExpense: 'id tenantId staffId description category amount amountIsMonthly frequency firstDay secondDay startsOn editNotBefore endsOn createdAt',
   Expense: 'id tenantId date category description amount paymentMethod notes createdAt responsible status voidedAt voidReason fixedExpenseId deletedFixedExpenseId fixedExpenseDueOn',
   DailyClose: 'id tenantId date incomeTotal expenseTotal netAmount openingCashAmount retainedCashAmount staffBreakdown financialPeriodId createdAt',
   CashOpening: 'id tenantId date amount sourceDailyCloseId actorId actorName createdAt updatedAt',

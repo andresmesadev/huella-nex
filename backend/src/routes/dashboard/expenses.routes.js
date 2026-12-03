@@ -78,6 +78,17 @@ router.post("/fixed-expenses", async (req, res) => {
   }
 });
 
+router.patch("/fixed-expenses/:id", async (req, res) => {
+  try {
+    res.json(await fixedExpenses.update({ tenantId: req.tenant.tenantId, id: req.params.id, input: req.body ?? {} }));
+  } catch (error) {
+    if (!mapExpenseDomainError(res, error)) {
+      console.error("[Dashboard] Fixed expense update failed:", error.code || error.name);
+      res.status(503).json({ error: "No se pudo confirmar el cambio. Consulta la programación antes de reintentar." });
+    }
+  }
+});
+
 router.delete("/fixed-expenses/:id", async (req, res) => {
   try {
     res.json(await fixedExpenses.remove({ tenantId: req.tenant.tenantId, id: req.params.id }));

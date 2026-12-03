@@ -136,10 +136,39 @@ test("Fixed expenses schedule real dates and confirm only one active payment", a
     await api.post(path).send(correction).expect(200);
     await api.post(path).send({ ...correction, id: randomUUID() }).expect(404);
 
+    const updateUtilities = { ...utilities, description: "Energía actualizada", amount: 120000, firstDay: 20, startsOn: "2025-02-20" };
+    const utilitiesPath = expensePath + "/" + utilities.id;
+    await client(otherTenant).patch(utilitiesPath).send(updateUtilities).expect(404);
+    await client(tenantId, "receptionist").patch(utilitiesPath).send(updateUtilities).expect(403);
+    await api.patch(utilitiesPath).send(updateUtilities).expect(200, { id: utilities.id });
+    const changedMonth = (await api.get(expensePath).query({ month: "2025-02" }).expect(200)).body;
+    const changed = changedMonth.installments.filter(row => row.scheduleId === utilities.id);
+    assert.deepEqual(changed.map(row => [row.description, row.dueOn, row.expectedAmount]), [["Energía actualizada", "2025-02-20", 120000]]);
+
     await api.delete(expensePath + "/" + utilities.id).expect(200);
     assert.equal(await prisma.fixedExpense.count({ where: { tenantId, id: utilities.id } }), 0);
     const withoutUtilities = (await api.get(expensePath).query({ month: "2025-02" }).expect(200)).body;
     assert(!withoutUtilities.installments.some(row => row.scheduleId === utilities.id));
+
+    const prepaidSalary = { ...salary, id: randomUUID(), startsOn: "2090-02-01" };
+    const prepaidPath = expensePath + "/" + prepaidSalary.id;
+    const advance = { ...payment, id: randomUUID(), dueOn: "2090-02-15", amount: 1100000 };
+    await api.post(expensePath).send(prepaidSalary).expect(201);
+    await api.post(prepaidPath + "/pay").send(advance).expect(201);
+    const beforeEdit = (await api.get(expensePath).query({ month: "2090-02" }).expect(200)).body;
+    assert.equal(beforeEdit.schedules.find(row => row.id === prepaidSalary.id).editableFrom, "2090-03-01");
+    const changedSalary = { ...prepaidSalary, id: randomUUID(), amount: 2400000, firstDay: 10, frequency: "monthly", startsOn: "2090-03-10" };
+    await api.patch(prepaidPath).send({ ...changedSalary, startsOn: "2090-02-10" }).expect(409);
+    await api.patch(prepaidPath).send(changedSalary).expect(200, { id: changedSalary.id });
+    await api.delete(prepaidPath).expect(409);
+    await api.patch(expensePath + "/" + changedSalary.id).send({ ...changedSalary, startsOn: "2090-02-10" }).expect(409);
+    const preservedMonth = (await api.get(expensePath).query({ month: "2090-02" }).expect(200)).body;
+    assert.deepEqual(preservedMonth.installments.filter(row => row.scheduleId === prepaidSalary.id),
+      beforeEdit.installments.filter(row => row.scheduleId === prepaidSalary.id));
+    const newMonth = (await api.get(expensePath).query({ month: "2090-03" }).expect(200)).body;
+    assert(!newMonth.installments.some(row => row.scheduleId === prepaidSalary.id));
+    assert.deepEqual(newMonth.installments.filter(row => row.scheduleId === changedSalary.id)
+      .map(row => [row.dueOn, row.expectedAmount, row.payment]), [["2090-03-10", 2400000, null]]);
   } finally {
     try {
       await prisma.$transaction([
