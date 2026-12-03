@@ -19,11 +19,21 @@ test('exported relations cannot refer to another tenant or an omitted parent', (
   validateReferences(records);
   records.Appointment[0].staffId = 'foreign';
   assert.throws(() => validateReferences(records), /FOREIGN_OR_MISSING_REFERENCE/);
+  assert.throws(() => validateReferences({
+    Tenant: [{ id: 'a' }], FixedExpense: [],
+    Expense: [{ id: 'payment', tenantId: 'a', fixedExpenseId: 'foreign-schedule' }],
+  }), /FOREIGN_OR_MISSING_REFERENCE/);
 });
 test('verified case is mandatory and export snapshot is repeatable-read and read-only', async () => {
   await assert.rejects(buildTenantHandover({}, { tenantId: 't', caseId: 'invalid', operator: 'QA', verifiedChannel: 'new-email' }), /VERIFIED_CASE/);
   const archivedAt = '2026-11-18T20:00:00.000Z';
-  const fixtures = { Tenant: [{ id: 't' }], User: [{ id: 'client', tenantId: 't', archivedAt }], Pet: [{ id: 'pet', tenantId: 't', ownerId: 'client', archivedAt }] };
+  const fixedExpenseDueOn = '2026-12-15T00:00:00.000Z';
+  const fixtures = {
+    Tenant: [{ id: 't' }], User: [{ id: 'client', tenantId: 't', archivedAt }],
+    Pet: [{ id: 'pet', tenantId: 't', ownerId: 'client', archivedAt }],
+    FixedExpense: [{ id: 'schedule', tenantId: 't', amount: '500000', frequency: 'semimonthly' }],
+    Expense: [{ id: 'payment', tenantId: 't', fixedExpenseId: 'schedule', fixedExpenseDueOn }],
+  };
   const queries = [], tx = { $executeRawUnsafe: async sql => queries.push(sql) };
   for (const model of Prisma.dmmf.datamodel.models) tx[model.name[0].toLowerCase() + model.name.slice(1)] = { findMany: async options => {
     queries.push(options);
@@ -39,6 +49,9 @@ test('verified case is mandatory and export snapshot is repeatable-read and read
   assert.equal(packet.omittedFields.Message, 'whatsappAudioId');
   assert.equal(packet.records.User[0].archivedAt, archivedAt);
   assert.equal(packet.records.Pet[0].archivedAt, archivedAt);
+  assert.equal(packet.records.FixedExpense[0].amount, '500000');
+  assert.equal(packet.records.Expense[0].fixedExpenseId, 'schedule');
+  assert.equal(packet.records.Expense[0].fixedExpenseDueOn, fixedExpenseDueOn);
 });
 test('package refuses public destinations, preserves an existing delivery and detects tampering', () => {
   const root = path.resolve(__dirname, '../.cache/tenant-handovers');

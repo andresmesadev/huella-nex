@@ -32,7 +32,8 @@ const INCLUDED = {
   InventoryReturnLine: 'id tenantId operationId transactionId transactionItemId productId quantity disposition reason recordedAt',
   Transaction: 'id tenantId userId petId appointmentId total paymentMethod cashAmount transferAmount recordedActorId recordedActorName recordedActorRole notes paidAt createdAt origin status voidedAt voidReason replacesTransactionId',
   TransactionItem: 'id transactionId description serviceId performedByStaffId appointmentComponent itemKind quantity unitPrice total tenantId productId productCodeSnapshot presentationSnapshot priceSourceSnapshot priceVersionSnapshot',
-  Expense: 'id tenantId date category description amount paymentMethod notes createdAt responsible status voidedAt voidReason',
+  FixedExpense: 'id tenantId staffId description category amount frequency firstDay secondDay startsOn endsOn createdAt',
+  Expense: 'id tenantId date category description amount paymentMethod notes createdAt responsible status voidedAt voidReason fixedExpenseId fixedExpenseDueOn',
   DailyClose: 'id tenantId date incomeTotal expenseTotal netAmount openingCashAmount retainedCashAmount staffBreakdown financialPeriodId createdAt',
   CashOpening: 'id tenantId date amount sourceDailyCloseId actorId actorName createdAt updatedAt',
   FinancialPeriod: 'id tenantId periodStart periodEnd incomeTotal expenseTotal netAmount breakdown createdAt',
@@ -96,6 +97,7 @@ const REFERENCES = {
   productId: 'InventoryProduct', resultProductId: 'InventoryProduct', lotId: 'InventoryLot', operationId: 'InventoryOperation', sourceOperationId: 'InventoryOperation',
   transactionId: 'Transaction', resultSaleId: 'Transaction', transactionItemId: 'TransactionItem', sourceMovementId: 'InventoryMovement', returnLineId: 'InventoryReturnLine',
   financialPeriodId: 'FinancialPeriod', sourceDailyCloseId: 'DailyClose', periodId: 'AiQuotaPeriod', digitalEmployeeId: 'DigitalEmployee', agentTaskId: 'AgentTask',
+  fixedExpenseId: 'FixedExpense',
   replacesTransactionId: 'Transaction', replacesCommissionId: 'Commission', replacesSettlementId: 'Settlement', replacesId: 'StaffAvailability',
 };
 function validateReferences(records) {
