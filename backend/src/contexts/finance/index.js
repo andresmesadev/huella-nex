@@ -54,6 +54,12 @@ function buildTransactionalFinance({ eventPublisher: publisher = eventPublisher,
   };
 }
 const { registerExpense, voidExpense, generateDailyClose } = buildTransactionalFinance();
+const { buildFixedExpenses } = require("./application/fixed-expenses");
+const fixedExpenses = buildFixedExpenses({
+  prisma: require("../../lib/prisma"),
+  registerExpense,
+  wrap: command => transactionalCommand(command, { unitOfWork, eventPublisher }),
+});
 const openingCommands = require('./application/use-cases/cash-opening.usecases').createCashOpeningUseCases({ openingRepository, dailyCloseRepository, businessDayGate: new PrismaBusinessDayGate() });
 const getCashOpening = openingCommands.get;
 const saveCashOpening = transactionalCommand(openingCommands.save, { unitOfWork, eventPublisher });
@@ -95,6 +101,7 @@ module.exports = {
   buildTransactionalFinance,
   registerManualSale,
   registerExpense,
+  fixedExpenses,
   voidExpense,
   recordChargeOnAppointmentCompleted,
   generateDailyClose,

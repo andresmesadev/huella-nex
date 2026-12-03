@@ -2,17 +2,18 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { History, Plus } from "lucide-react";
+import { CalendarClock, History, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ExpenseForm } from "./expense-form";
 import { ExpenseHistory } from "./expense-history";
+import { FixedExpensesWorkspace } from "./fixed-expenses-workspace";
 import { type ReportDetail } from "@/lib/pos-reports";
 import { ReportDetailContext } from "./report-detail-context";
 
-export function ExpenseWorkspace({ scope, defaultResponsible, reportDetail }: { scope: string | null; defaultResponsible: string; reportDetail?: ReportDetail }) {
+export function ExpenseWorkspace({ scope, defaultResponsible, reportDetail, fixedExpensesDate }: { scope: string | null; defaultResponsible: string; reportDetail?: ReportDetail; fixedExpensesDate?: string }) {
   const router = useRouter();
-  const [view, setView] = useState<"form" | "history">(reportDetail ? "history" : "form");
+  const [view, setView] = useState<"form" | "history" | "fixed">(reportDetail ? "history" : "form");
   const [dirty, setDirty] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
   const approved = useRef(false);
@@ -63,8 +64,11 @@ export function ExpenseWorkspace({ scope, defaultResponsible, reportDetail }: { 
     <nav aria-label="Opciones de gastos" className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-2 sm:flex [&_button]:min-h-11">
       <Button type="button" variant={view === "form" ? "default" : "outline"} aria-pressed={view === "form"} onClick={() => changeView("form")}><Plus aria-hidden="true" />Registrar gasto</Button>
       <Button type="button" variant={view === "history" ? "default" : "outline"} aria-pressed={view === "history"} onClick={() => changeView("history")}><History aria-hidden="true" />Consultar gastos</Button>
+      {fixedExpensesDate && <Button type="button" variant={view === "fixed" ? "default" : "outline"} aria-pressed={view === "fixed"} onClick={() => changeView("fixed")}><CalendarClock aria-hidden="true" />Gastos fijos</Button>}
     </nav>
-    {view === "form" ? <ExpenseForm scope={scope} defaultResponsible={defaultResponsible} onDirtyChange={setDirty} /> : <ExpenseHistory reportDetail={reportDetail} />}
+    {view === "form" && <ExpenseForm scope={scope} defaultResponsible={defaultResponsible} onDirtyChange={setDirty} />}
+    {view === "history" && <ExpenseHistory reportDetail={reportDetail} />}
+    {view === "fixed" && fixedExpensesDate && <FixedExpensesWorkspace today={fixedExpensesDate} />}
     <Dialog open={!!pendingAction} onOpenChange={open => { if (!open) setPendingAction(null); }}>
       <DialogContent className="max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-md overflow-y-auto" onCloseAutoFocus={event => { event.preventDefault(); if (!approved.current && returnFocus.current?.isConnected) returnFocus.current.focus(); }}>
         <DialogHeader className="pr-12"><DialogTitle>¿Salir sin guardar el gasto?</DialogTitle><DialogDescription>Hay datos que todavía no has registrado. Puedes seguir completando el gasto o salir y descartar estos cambios.</DialogDescription></DialogHeader>

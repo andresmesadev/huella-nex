@@ -22,7 +22,7 @@ const { EXPENSE_CATEGORIES: VALID_CATEGORIES } = require("../../../shared/expens
  * @param {import("../ports/domain-event-publisher.port").DomainEventPublisherPort} deps.eventPublisher
  */
 function createRegisterExpenseUseCase({ expenseRepository, dailyCloseRepository, eventPublisher, businessDayGate }) {
-  return async function execute({ tenantId, amount, category, responsible, date, description, paymentMethod, notes }, ctx) {
+  return async function execute({ tenantId, amount, category, responsible, date, description, paymentMethod, notes, fixedPayment }, ctx) {
     if (!tenantId) {
       throw new MissingTenantError();
     }
@@ -47,6 +47,7 @@ function createRegisterExpenseUseCase({ expenseRepository, dailyCloseRepository,
     }
 
     const expense = await expenseRepository.create({
+      ...(fixedPayment && { id: fixedPayment.id, fixedExpenseId: fixedPayment.scheduleId, fixedExpenseDueOn: fixedPayment.dueOn }),
       tenantId,
       amount,
       category: category ?? "other",

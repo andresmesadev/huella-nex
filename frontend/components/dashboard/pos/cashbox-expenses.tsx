@@ -11,6 +11,7 @@ import { VoidExpenseDialog } from "./void-expense-dialog";
 
 export type CashboxExpense = {
   id: string;
+  fixedExpenseId?: string | null;
   category: string;
   description: string;
   amount: number;
@@ -48,7 +49,7 @@ export function CashboxExpenses({ expenses, expenseHref }: { expenses: CashboxEx
       </div>
       {rows.length ? <ul className="divide-y">{rows.map(row => <li key={row.id} className="px-5 py-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1"><p className="break-words text-sm font-semibold">{row.description}</p><div className="mt-2 flex flex-wrap items-center gap-2"><span className={`rounded-full px-2 py-0.5 text-xs ${EXPENSE_CATEGORY_COLORS[row.category as ExpenseCategory] ?? "bg-muted text-muted-foreground"}`}>{EXPENSE_CATEGORY_LABELS[row.category as ExpenseCategory] ?? row.category}</span><span className="text-xs text-muted-foreground">{PAYMENT_METHOD_LABELS[row.paymentMethod as PaymentMethod] ?? row.paymentMethod} · {new Date(row.date).toLocaleTimeString("es-CO", { timeZone: "America/Bogota", hour: "2-digit", minute: "2-digit" })}</span></div></div>
+          <div className="min-w-0 flex-1"><p className="break-words text-sm font-semibold">{row.description}</p><div className="mt-2 flex flex-wrap items-center gap-2"><span className={`rounded-full px-2 py-0.5 text-xs ${EXPENSE_CATEGORY_COLORS[row.category as ExpenseCategory] ?? "bg-muted text-muted-foreground"}`}>{EXPENSE_CATEGORY_LABELS[row.category as ExpenseCategory] ?? row.category}</span>{row.fixedExpenseId && <span className="rounded-full border px-2 py-0.5 text-xs font-medium">Gasto fijo</span>}<span className="text-xs text-muted-foreground">{PAYMENT_METHOD_LABELS[row.paymentMethod as PaymentMethod] ?? row.paymentMethod} · {new Date(row.date).toLocaleTimeString("es-CO", { timeZone: "America/Bogota", hour: "2-digit", minute: "2-digit" })}</span></div></div>
           <strong className="text-sm tabular-nums text-rose-700">{formatPosMoney(row.amount)}</strong>
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3"><p className="min-w-0 break-words text-xs text-muted-foreground">Responsable: {row.responsible || "No registrado"}</p><Button type="button" variant="destructive" size="sm" onClick={() => setSelected(row)} aria-label={`Anular gasto: ${row.description}`}>Anular</Button></div>

@@ -120,7 +120,7 @@ export default async function PosPage({ searchParams }: PageProps) {
 
       {tab === "egreso" && (
         <Suspense fallback={<LoadingSkeleton />}>
-          <ExpenseWorkspace key={`${draftScope ?? tenant ?? "no-expense-scope"}:${JSON.stringify(reportDetail)}`} scope={draftScope} defaultResponsible={(await auth())?.user.name ?? ""} reportDetail={reportDetail?.kind === "expense" ? reportDetail : undefined} />
+          <ExpenseWorkspace key={`${draftScope ?? tenant ?? "no-expense-scope"}:${JSON.stringify(reportDetail)}`} scope={draftScope} defaultResponsible={(await auth())?.user.name ?? ""} reportDetail={reportDetail?.kind === "expense" ? reportDetail : undefined} fixedExpensesDate={access.capabilities.administration ? cashDate : undefined} />
         </Suspense>
       )}
 

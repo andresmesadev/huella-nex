@@ -745,6 +745,7 @@ model Tenant {
   inventoryProducts InventoryProduct[]
   inventoryOperations InventoryOperation[]
   expenses      Expense[]
+  fixedExpenses FixedExpense[]
   commissions   Commission[]
   settlements   Settlement[]
   dailyCloses      DailyClose[]
@@ -793,6 +794,7 @@ model Staff {
   credential     StaffCredential?
   authoredMedicalRecords MedicalRecord[] @relation("MedicalRecordAuthor")
   editedMedicalRecords   MedicalRecord[] @relation("MedicalRecordEditor")
+  fixedExpenses FixedExpense[]
 }
 
 // Acceso individual del profesional al dashboard clínico. La cuenta se
@@ -1485,6 +1487,26 @@ model TransactionItem {
 
 // ── Egresos / Gastos (POS unificado) ──────────────────────────
 // Stable category keys validated in backend/src/contexts/shared/expense-categories.js (String preserves historical records).
+model FixedExpense {
+  id           String   @id
+  tenantId     String
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  staffId      String?
+  staff        Staff?   @relation(fields: [staffId], references: [id], onDelete: SetNull)
+  description  String
+  category     String
+  amount       Decimal  @db.Decimal(10, 2)
+  frequency    String
+  firstDay     Int
+  secondDay    Int?
+  startsOn     DateTime @db.Date
+  endsOn       DateTime? @db.Date
+  createdAt    DateTime @default(now())
+  expenses     Expense[]
+
+  @@unique([tenantId, id], map: "FixedExpense_tenant_id_key")
+}
+
 model Expense {
   id            String   @id @default(cuid())
   tenantId      String?
@@ -1497,6 +1519,9 @@ model Expense {
   paymentMethod String   @default("cash")
   notes         String?
   createdAt     DateTime @default(now())
+  fixedExpenseId String?
+  fixedExpenseDueOn DateTime? @db.Date
+  fixedExpense FixedExpense? @relation(fields: [tenantId, fixedExpenseId], references: [tenantId, id], onDelete: Restrict)
 
   // Entregable 2.3 — Sistema Operativo de Finanzas
   responsible   String?           // nullable: Fase 1 no lo captura; exigido solo por RegisterExpenseUseCase
@@ -1505,6 +1530,7 @@ model Expense {
   voidReason    String?
 
   @@index([tenantId, date])
+  @@index([fixedExpenseId, fixedExpenseDueOn])
   operationalReceipts ExecutionReceipt[]
   @@unique([tenantId, id], map: "Expense_tenant_id_key")
 }

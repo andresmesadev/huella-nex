@@ -4,7 +4,8 @@ const prisma = require("../../lib/prisma");
 const { paymentTotals } = require('../../contexts/finance/domain/payment-allocation');
 const { HistoryQueryError, readHistoryQuery, readFinancialHistoryPage } = require("./financial-history-page");
 const { getBogotaYmd, bogotaDayStart } = require("./shared");
-const { registerExpense, voidExpense } = require("../../contexts/finance");
+const { registerExpense, voidExpense, fixedExpenses } = require("../../contexts/finance");
+const { FixedExpenseError } = require("../../contexts/finance/application/fixed-expenses");
 const {
   InvalidExpenseAttributesError,
   ExpenseNotFoundError,
@@ -23,6 +24,7 @@ function mapExpense(e) {
     category: e.category,
     description: e.description,
     amount: Number(e.amount),
+    fixedExpenseId: e.fixedExpenseId ?? null,
     paymentMethod: e.paymentMethod,
     notes: e.notes ?? null,
     createdAt: e.createdAt.toISOString(),
@@ -35,6 +37,7 @@ function mapExpense(e) {
 }
 
 function mapExpenseDomainError(res, error) {
+  if (error instanceof FixedExpenseError) return res.status(error.status).json({ error: error.message });
   if (error instanceof InvalidExpenseAttributesError || error instanceof MissingTenantError) {
     return res.status(400).json({ error: error.message });
   }
@@ -46,6 +49,60 @@ function mapExpenseDomainError(res, error) {
   }
   return null;
 }
+
+router.use("/fixed-expenses", (req, res, next) => {
+  if (!req.access?.capabilities.administration) return res.status(403).json({ error: "Los gastos fijos requieren acceso administrativo." });
+  if (!req.tenant?.tenantId) return res.status(400).json({ error: "Selecciona un establecimiento." });
+  next();
+});
+
+router.get("/fixed-expenses", async (req, res) => {
+  try {
+    res.json(await fixedExpenses.list(req.tenant.tenantId, req.query.month ?? getBogotaYmd().slice(0, 7)));
+  } catch (error) {
+    if (!mapExpenseDomainError(res, error)) {
+      console.error("[Dashboard] Fixed expense list failed:", error.code || error.name);
+      res.status(503).json({ error: "No se pudieron consultar los gastos fijos." });
+    }
+  }
+});
+
+router.post("/fixed-expenses", async (req, res) => {
+  try {
+    res.status(201).json(await fixedExpenses.create(req.tenant.tenantId, req.body ?? {}));
+  } catch (error) {
+    if (!mapExpenseDomainError(res, error)) {
+      console.error("[Dashboard] Fixed expense setup failed:", error.code || error.name);
+      res.status(503).json({ error: "No se pudo confirmar la programación. Puedes reintentar." });
+    }
+  }
+});
+
+router.post("/fixed-expenses/:id/stop", async (req, res) => {
+  try {
+    res.json(await fixedExpenses.stop(req.tenant.tenantId, req.params.id));
+  } catch (error) {
+    if (!mapExpenseDomainError(res, error)) {
+      console.error("[Dashboard] Fixed expense stop failed:", error.code || error.name);
+      res.status(503).json({ error: "No se pudo suspender el gasto fijo." });
+    }
+  }
+});
+
+router.post("/fixed-expenses/:id/pay", async (req, res) => {
+  try {
+    const result = await fixedExpenses.pay({
+      tenantId: req.tenant.tenantId, id: req.params.id, input: req.body ?? {},
+      responsible: req.actor?.name || req.actor?.email,
+    });
+    res.status(result.replayed ? 200 : 201).json(result.payment);
+  } catch (error) {
+    if (!mapExpenseDomainError(res, error)) {
+      console.error("[Dashboard] Fixed expense payment failed:", error.code || error.name);
+      res.status(503).json({ error: "No se pudo confirmar el pago. Puedes reintentar desde este vencimiento." });
+    }
+  }
+});
 
 // POST /expenses — Entregable Puente: delega en RegisterExpenseUseCase.
 router.post("/expenses", async (req, res) => {
@@ -216,6 +273,7 @@ router.get("/metrics/cashbox", async (req, res) => {
       })),
       expenses: expenses.map((e) => ({
         id: e.id,
+        fixedExpenseId: e.fixedExpenseId ?? null,
         responsible: e.responsible ?? null,
         category: e.category,
         description: e.description,
