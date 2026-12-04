@@ -9,6 +9,15 @@ function round2(n) {
   return Math.round(n * 100) / 100;
 }
 
+function closeAdjustmentTotals(close) {
+  const adjustmentTotal = round2((close.expenseAdjustments ?? []).reduce((sum, row) => sum + Number(row.amount), 0));
+  return {
+    adjustmentTotal,
+    expenseTotal: round2(Number(close.expenseTotal) + adjustmentTotal),
+    netAmount: round2(Number(close.netAmount) - adjustmentTotal),
+  };
+}
+
 /**
  * @param {{ charges: Array<{total:any}>, expenses: Array<{amount:any}>, commissions: Array<{staffId:?string, staffShare:any, businessShare:any}> }} data
  */
@@ -58,20 +67,25 @@ function summarizeCommissions(commissions) {
  * @param {Array<{date: Date, incomeTotal:any, expenseTotal:any, netAmount:any}>} dailyCloses
  */
 function summarizePeriod(dailyCloses) {
-  const incomeTotal = dailyCloses.reduce((sum, d) => sum + Number(d.incomeTotal), 0);
-  const expenseTotal = dailyCloses.reduce((sum, d) => sum + Number(d.expenseTotal), 0);
+  const breakdown = dailyCloses.map(close => {
+    const totals = closeAdjustmentTotals(close);
+    return {
+      date: close.date,
+      incomeTotal: Number(close.incomeTotal),
+      expenseTotal: totals.expenseTotal,
+      netAmount: totals.netAmount,
+      ...(totals.adjustmentTotal > 0 && { adjustmentTotal: totals.adjustmentTotal }),
+    };
+  });
+  const incomeTotal = breakdown.reduce((sum, day) => sum + day.incomeTotal, 0);
+  const expenseTotal = breakdown.reduce((sum, day) => sum + day.expenseTotal, 0);
   const netAmount = incomeTotal - expenseTotal;
 
   return {
     incomeTotal: round2(incomeTotal),
     expenseTotal: round2(expenseTotal),
     netAmount: round2(netAmount),
-    breakdown: dailyCloses.map((d) => ({
-      date: d.date,
-      incomeTotal: Number(d.incomeTotal),
-      expenseTotal: Number(d.expenseTotal),
-      netAmount: Number(d.netAmount),
-    })),
+    breakdown,
   };
 }
 
@@ -83,4 +97,4 @@ function commissionReserve(summary) {
   return { staffCommissionTotal: cents / 100, netAfterCommissions: (Math.round(Number(summary.netAmount) * 100) - cents) / 100 };
 }
 
-module.exports = { summarizeDay, summarizeCommissions, summarizePeriod, commissionReserve };
+module.exports = { summarizeDay, summarizeCommissions, summarizePeriod, commissionReserve, closeAdjustmentTotals };

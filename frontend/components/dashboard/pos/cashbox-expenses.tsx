@@ -12,6 +12,7 @@ import { VoidExpenseDialog } from "./void-expense-dialog";
 export type CashboxExpense = {
   id: string;
   fixedExpenseId?: string | null;
+  closeAdjustmentReason?: string | null;
   category: string;
   description: string;
   amount: number;
@@ -53,6 +54,7 @@ export function CashboxExpenses({ expenses, expenseHref }: { expenses: CashboxEx
           <strong className="text-sm tabular-nums text-rose-700">{formatPosMoney(row.amount)}</strong>
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3"><p className="min-w-0 break-words text-xs text-muted-foreground">Responsable: {row.responsible || "No registrado"}</p><Button type="button" variant="destructive" size="sm" onClick={() => setSelected(row)} aria-label={`Anular gasto: ${row.description}`}>Anular</Button></div>
+        {row.closeAdjustmentReason && <p className="mt-3 break-words text-xs text-muted-foreground"><strong>Ajuste al cierre.</strong> {row.closeAdjustmentReason}</p>}
         {row.notes && <details className="mt-3 rounded-lg bg-muted/30 px-3 py-2"><summary className="cursor-pointer text-xs font-semibold text-primary">Ver nota</summary><p className="mt-2 whitespace-pre-wrap break-words text-sm text-muted-foreground">{row.notes}</p></details>}
       </li>)}</ul> : <div className="px-5 py-8 text-center"><p className="font-semibold">No hay gastos con estos filtros</p><p className="mt-1 text-sm text-muted-foreground">Cambia la categoría o el medio de pago para revisar otros gastos.</p></div>}
     </>}

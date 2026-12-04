@@ -9,6 +9,7 @@ import { proxyUrl } from "@/lib/api";
 import { formatPosMoney } from "@/lib/pos-checkout";
 import { aggregateCommissions, commissionActivityLabel, commissionPeriod, type CloseDay, type CommissionPeriod } from "@/lib/daily-close";
 import { cashAmountValid, readCashOpening, type CashOpeningState } from '@/lib/cash-opening';
+import { ClosedExpenseAdjustmentDialog } from "./closed-expense-adjustment-dialog";
 
 export function DailyClosePanel({ date, tenant }: { date: string; tenant?: string }) {
   const access = useDashboardAccess();
@@ -17,10 +18,20 @@ export function DailyClosePanel({ date, tenant }: { date: string; tenant?: strin
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [adjusting, setAdjusting] = useState(false);
+  const [adjustmentStatus, setAdjustmentStatus] = useState("");
   const [reload, setReload] = useState(0);
   const [cash, setCash] = useState<CashOpeningState | null>(null);
   const [retained, setRetained] = useState('');
-  useEffect(() => { const refresh = () => setReload(value => value + 1); window.addEventListener('cash-opening-updated', refresh); return () => window.removeEventListener('cash-opening-updated', refresh); }, []);
+  useEffect(() => {
+    const refresh = () => setReload(value => value + 1);
+    window.addEventListener("cash-opening-updated", refresh);
+    window.addEventListener("cash-movements-updated", refresh);
+    return () => {
+      window.removeEventListener("cash-opening-updated", refresh);
+      window.removeEventListener("cash-movements-updated", refresh);
+    };
+  }, []);
   const [names, setNames] = useState<Record<string, string>>({});
   const [namesFailed, setNamesFailed] = useState(false);
   const [period, setPeriod] = useState<CommissionPeriod>("day");
@@ -88,7 +99,19 @@ export function DailyClosePanel({ date, tenant }: { date: string; tenant?: strin
   const staffLabel = (id: string | null) => id ? names[id] ?? "Profesional" : "Sin asignar";
   const rows = aggregateCommissions(periodDays);
   return <section aria-label="Cierre del día y comisiones" className="space-y-4 rounded-xl border border-border bg-muted/30 p-4 sm:p-5 [&_button]:min-h-11">
-    <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-semibold">Cierre del día y comisiones</h3><p className="mt-1 text-sm text-muted-foreground">{day?.closed ? "Cierre oficial guardado. Importes conservados de esta fecha." : "Revisa la jornada y guarda su cierre oficial."}</p></div><Button disabled={!day || day.closed || saving || !!error || !cash?.opening} onClick={() => setConfirm(true)}>{day?.closed ? "Día cerrado" : "Cerrar día"}</Button></div>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div><h3 className="text-lg font-semibold">Cierre del día y comisiones</h3><p className="mt-1 text-sm text-muted-foreground">{day?.closed ? "Cierre oficial guardado." : "Revisa la jornada y guarda su cierre oficial."}</p></div>
+      {day?.closed
+        ? day.date === date && day.canAdjustExpenses && <Button type="button" variant="outline" onClick={() => { setAdjustmentStatus(""); setAdjusting(true); }}>Registrar gasto omitido</Button>
+        : <Button disabled={!day || saving || !!error || !cash?.opening} onClick={() => setConfirm(true)}>Cerrar día</Button>}
+    </div>
+    {adjustmentStatus && <p role="status" className="text-sm text-primary">{adjustmentStatus}</p>}
+    {day?.closed && !!day.adjustmentTotal &&
+      <dl className="grid gap-2 rounded-lg border bg-background p-4 text-sm sm:grid-cols-3">
+        <div><dt>Gastos del cierre original</dt><dd className="font-semibold tabular-nums">{formatPosMoney(day.originalExpenseTotal ?? 0)}</dd></div>
+        <div><dt>Ajustes de gastos</dt><dd className="font-semibold tabular-nums">{formatPosMoney(day.adjustmentTotal)}</dd></div>
+        <div><dt>Saldo de movimientos ajustado</dt><dd className="font-semibold tabular-nums">{formatPosMoney(day.netAmount)}</dd></div>
+      </dl>}
     {day && !day.closed && cash && !cash.opening && <p className="text-sm text-warning">Confirma primero el dinero base de esta jornada, incluso si es 0.</p>}
     {!day && !error && <p role="status" className="text-sm">Consultando cierre…</p>}
     {error && <div role="alert" className="space-y-2 text-sm text-danger"><p>{error}</p><Button type="button" variant="outline" disabled={saving} onClick={() => setReload(value => value + 1)}>Comprobar estado del cierre</Button></div>}
@@ -116,7 +139,7 @@ export function DailyClosePanel({ date, tenant }: { date: string; tenant?: strin
           </>}
           <label className="block text-sm font-semibold">Efectivo que dejas para la siguiente jornada (COP)<input aria-label="Efectivo que dejas para la siguiente jornada (COP)" type="number" inputMode="decimal" min="0" max="99999999.99" step="0.01" required value={retained} disabled={saving} onChange={event => setRetained(event.target.value)} placeholder="Escribe el importe; 0 si no dejas efectivo" className="mt-2 h-11 w-full rounded-md border bg-background px-3 font-normal" /></label>
           <p className="text-xs text-muted-foreground">Registra solo efectivo que permanece en caja. Este valor se sugerirá como base al abrir la siguiente jornada; no se calcula desde transferencias ni reservas de comisiones.</p>
-          <p className="text-xs leading-relaxed text-muted-foreground">El cierre es definitivo. Después de confirmarlo no podrás cambiar los movimientos financieros de esta jornada.</p>
+          <p className="text-xs leading-relaxed text-muted-foreground">El cierre conserva los movimientos y el arqueo confirmados. Los gastos omitidos requieren un ajuste con motivo.</p>
           {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         </div>
         <DialogFooter className="grid shrink-0 grid-cols-1 gap-2 border-border px-5 py-4 sm:grid-cols-2">
@@ -125,5 +148,12 @@ export function DailyClosePanel({ date, tenant }: { date: string; tenant?: strin
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    {adjusting && day?.date === date && <ClosedExpenseAdjustmentDialog date={date} tenant={tenant}
+      onClose={() => setAdjusting(false)} onSaved={() => {
+        setAdjusting(false);
+        setAdjustmentStatus("Gasto omitido registrado.");
+        setReload(value => value + 1);
+        router.refresh();
+      }} />}
   </section>;
 }

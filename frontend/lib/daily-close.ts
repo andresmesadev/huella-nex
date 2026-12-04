@@ -1,7 +1,7 @@
 export type CommissionPeriod = "day" | "week" | "fortnight" | "month";
 type CommissionActivity = { groomingAppointments: number; otherAppointments: number; additionalItems: number };
 export type CloseStaff = { staffId: string | null; count: number; staffShare: number; businessShare: number; activity?: CommissionActivity };
-export type CloseDay = { date: string; closed: boolean; incomeTotal: number; expenseTotal: number; netAmount: number; staffCommissionTotal: number; netAfterCommissions: number; staffBreakdown: CloseStaff[] };
+export type CloseDay = { date: string; closed: boolean; incomeTotal: number; expenseTotal: number; netAmount: number; staffCommissionTotal: number; netAfterCommissions: number; staffBreakdown: CloseStaff[]; canAdjustExpenses?: boolean; adjustmentTotal?: number; originalExpenseTotal?: number; originalNetAmount?: number };
 
 export function commissionPeriod(date: string, period: CommissionPeriod) {
   const day = new Date(date + "T12:00:00Z");

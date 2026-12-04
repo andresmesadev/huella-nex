@@ -22,7 +22,7 @@ const { EXPENSE_CATEGORIES: VALID_CATEGORIES } = require("../../../shared/expens
  * @param {import("../ports/domain-event-publisher.port").DomainEventPublisherPort} deps.eventPublisher
  */
 function createRegisterExpenseUseCase({ expenseRepository, dailyCloseRepository, eventPublisher, businessDayGate }) {
-  return async function execute({ tenantId, amount, category, responsible, date, description, paymentMethod, notes, fixedPayment }, ctx) {
+  return async function execute({ tenantId, amount, category, responsible, date, description, paymentMethod, notes, fixedPayment, closeAdjustment }, ctx) {
     if (!tenantId) {
       throw new MissingTenantError();
     }
@@ -42,12 +42,47 @@ function createRegisterExpenseUseCase({ expenseRepository, dailyCloseRepository,
 
     if (businessDayGate) await businessDayGate.acquire(tenantId, ymd, ctx);
     const existingClose = await dailyCloseRepository.findByDate(tenantId, civilDateLabel(ymd), ctx);
-    if (existingClose) {
+    if (existingClose && !closeAdjustment) {
       throw new DailyCloseAlreadyExistsForDateError(ymd);
+    }
+
+    let adjustmentEvidence;
+    if (closeAdjustment) {
+      const { id, actorId, reason: inputReason } = closeAdjustment;
+      const reason = typeof inputReason === "string" ? inputReason.trim() : "";
+      if (typeof id !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id) ||
+          typeof actorId !== "string" || !actorId.trim() || !reason || reason.length > 500 ||
+          !["cash", "transfer", "card", "other"].includes(paymentMethod) ||
+          typeof description !== "string" || !description.trim() || description.length > 200 ||
+          (fixedPayment && fixedPayment.id !== id)) {
+        throw new InvalidExpenseAttributesError("Completa el concepto, el medio de pago y el motivo de la corrección.");
+      }
+      if (!existingClose) throw new InvalidExpenseAttributesError("La corrección requiere un cierre oficial de este día.");
+      const previous = await expenseRepository.findById(id, ctx);
+      if (previous) {
+        if (previous.tenantId === tenantId && previous.adjustedDailyCloseId === existingClose.id &&
+            previous.closeAdjustmentActorId === actorId && previous.closeAdjustmentReason === reason &&
+            previous.status === "active" && Number(previous.amount) === amount && previous.description === description &&
+            previous.category === (category ?? "other") && previous.paymentMethod === paymentMethod &&
+            (previous.fixedExpenseId ?? null) === (fixedPayment?.scheduleId ?? null)) {
+          return { expense: previous, replayed: true };
+        }
+        throw new InvalidExpenseAttributesError("El identificador ya corresponde a otro movimiento. Consulta el cierre antes de reintentar.");
+      }
+      if (existingClose.financialPeriodId) {
+        throw new InvalidExpenseAttributesError("El cierre pertenece a un período oficial. La corrección del día está bloqueada.");
+      }
+      adjustmentEvidence = {
+        id,
+        adjustedDailyCloseId: existingClose.id,
+        closeAdjustmentReason: reason,
+        closeAdjustmentActorId: actorId,
+      };
     }
 
     const expense = await expenseRepository.create({
       ...(fixedPayment && { id: fixedPayment.id, fixedExpenseId: fixedPayment.scheduleId, fixedExpenseDueOn: fixedPayment.dueOn }),
+      ...adjustmentEvidence,
       tenantId,
       amount,
       category: category ?? "other",

@@ -2,6 +2,7 @@ const prisma = require("../../../../lib/prisma");
 const { DailyCloseRepositoryPort } = require("../../application/ports/daily-close-repository.port");
 
 const UNIQUE_INDEX_NAME = "DailyClose_tenantId_date_key";
+const activeAdjustments = { where: { status: "active" }, select: { amount: true } };
 
 function isUniqueDateViolation(err) {
   const target = err?.meta?.target;
@@ -15,6 +16,7 @@ class PrismaDailyCloseRepository extends DailyCloseRepositoryPort {
   async findByDate(tenantId, date, ctx) {
     return (ctx?.tx ?? prisma).dailyClose.findFirst({
       where: { ...(tenantId ? { tenantId } : {}), date },
+      include: { expenseAdjustments: activeAdjustments },
     });
   }
 
@@ -38,6 +40,7 @@ class PrismaDailyCloseRepository extends DailyCloseRepositoryPort {
         date: { gte: dateStart, lte: dateEnd },
       },
       orderBy: { date: "asc" },
+      include: { expenseAdjustments: activeAdjustments },
     });
   }
 

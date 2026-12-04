@@ -3,6 +3,7 @@ const router = express.Router();
 const prisma = require("../../lib/prisma");
 const { getBogotaYmd } = require("./shared");
 const { getDailyClose, generateDailyClose, getCashOpening, saveCashOpening } = require("../../contexts/finance");
+const { closeAdjustmentTotals } = require("../../contexts/finance/domain/rules/financial-summary.rules");
 const {
   DailyCloseNotFoundError,
   DuplicateDailyCloseError,
@@ -103,8 +104,9 @@ router.get("/daily-close", async (req, res) => {
       // Universo Transaction — el ingreso oficial del negocio (ADR 007-D1).
       incomeSection = {
         incomeTotal: Number(dailyClose.incomeTotal),
-        expenseTotal: Number(dailyClose.expenseTotal),
-        netAmount: Number(dailyClose.netAmount),
+        ...closeAdjustmentTotals(dailyClose),
+        originalExpenseTotal: Number(dailyClose.expenseTotal),
+        originalNetAmount: Number(dailyClose.netAmount),
         closed: true,
       };
 

@@ -1525,6 +1525,10 @@ model Expense {
   deletedFixedExpenseId String?
   fixedExpenseDueOn DateTime? @db.Date
   fixedExpense FixedExpense? @relation(fields: [tenantId, fixedExpenseId], references: [tenantId, id], onDelete: Restrict)
+  adjustedDailyCloseId String?
+  closeAdjustmentReason String?
+  closeAdjustmentActorId String?
+  adjustedDailyClose DailyClose? @relation(fields: [tenantId, adjustedDailyCloseId], references: [tenantId, id], onDelete: Restrict)
 
   // Entregable 2.3 — Sistema Operativo de Finanzas
   responsible   String?           // nullable: Fase 1 no lo captura; exigido solo por RegisterExpenseUseCase
@@ -1535,6 +1539,7 @@ model Expense {
   @@index([tenantId, date])
   @@index([fixedExpenseId, fixedExpenseDueOn])
   @@index([tenantId, fixedExpenseDueOn])
+  @@index([tenantId, adjustedDailyCloseId])
   operationalReceipts ExecutionReceipt[]
   @@unique([tenantId, id], map: "Expense_tenant_id_key")
 }
@@ -1557,11 +1562,13 @@ model DailyClose {
 
   financialPeriodId String?
   financialPeriod   FinancialPeriod? @relation(fields: [financialPeriodId], references: [id])
+  expenseAdjustments Expense[]
 
   createdAt DateTime @default(now())
 
   @@unique([tenantId, date])
   @@index([tenantId, financialPeriodId])
+  @@unique([tenantId, id], map: "DailyClose_tenant_id_key")
 }
 
 // Fondo confirmado de efectivo. No es una Transaction ni un Expense.

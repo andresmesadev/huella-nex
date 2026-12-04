@@ -26,7 +26,12 @@ export function VoidExpenseDialog({ expense, onClose }: { expense: CashboxExpens
     if (!payload || typeof payload !== "object") return false;
     const row = payload as VoidResult;
     if (row.id !== expense.id || row.status !== "voided" || typeof row.voidReason !== "string" || !Number.isFinite(Date.parse(row.voidedAt))) return false;
-    setResult(row); setUncertain(false); setError(""); router.refresh(); return true;
+    setResult(row);
+    setUncertain(false);
+    setError("");
+    router.refresh();
+    window.dispatchEvent(new Event("cash-movements-updated"));
+    return true;
   }
 
   async function verify() {

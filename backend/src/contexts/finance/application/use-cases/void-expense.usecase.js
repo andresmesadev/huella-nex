@@ -18,7 +18,7 @@ const { civilDateKey, civilDateLabel } = require("../../../shared/business-day")
  * @param {import("../ports/domain-event-publisher.port").DomainEventPublisherPort} deps.eventPublisher
  */
 function createVoidExpenseUseCase({ expenseRepository, dailyCloseRepository, eventPublisher, businessDayGate }) {
-  return async function execute({ tenantId, expenseId, reason }, ctx) {
+  return async function execute({ tenantId, expenseId, reason, adjustmentActorId }, ctx) {
     if (!reason || !reason.trim()) {
       throw new InvalidExpenseAttributesError("reason es obligatorio para anular un gasto.");
     }
@@ -39,13 +39,15 @@ function createVoidExpenseUseCase({ expenseRepository, dailyCloseRepository, eve
       if (expense.status === "voided") throw new ExpenseAlreadyVoidedError(expenseId);
     }
     const existingClose = await dailyCloseRepository.findByDate(expense.tenantId ?? null, civilDateLabel(ymd), ctx);
-    if (existingClose) {
+    const voidsAdjustment = existingClose && expense.adjustedDailyCloseId === existingClose.id &&
+      !existingClose.financialPeriodId && adjustmentActorId;
+    if (existingClose && !voidsAdjustment) {
       throw new DailyCloseAlreadyExistsForDateError(ymd);
     }
 
     const voided = await expenseRepository.void(expenseId, {
       voidedAt: new Date(),
-      voidReason: reason,
+      voidReason: voidsAdjustment ? reason + " · Responsable de anulación: " + adjustmentActorId : reason,
     }, ctx);
 
     await (ctx?.eventPublisher ?? eventPublisher).publish("GastoAnulado", { expense: voided });

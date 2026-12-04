@@ -8,7 +8,7 @@ router.use((req, res, next) => {
 });
 // Entregable Puente — Finanzas: Períodos Financieros e Historial (casos 5, 7, 8).
 const { generateFinancialPeriod, getFinancialPeriod, getFinancialHistory } = require("../../contexts/finance");
-const { commissionReserve } = require('../../contexts/finance/domain/rules/financial-summary.rules');
+const { commissionReserve, closeAdjustmentTotals } = require('../../contexts/finance/domain/rules/financial-summary.rules');
 const {
   IncompleteFinancialPeriodError,
   DuplicateFinancialPeriodError,
@@ -109,27 +109,31 @@ router.get("/financial-history", async (req, res) => {
     res.json({
       from,
       to,
-      days: days.map((d) =>
-        d.closed
-          ? {
-              date: d.date,
-              closed: true,
-              incomeTotal: Number(d.dailyClose.incomeTotal),
-              expenseTotal: Number(d.dailyClose.expenseTotal),
-              netAmount: Number(d.dailyClose.netAmount),
-              staffBreakdown: d.staffBreakdown ?? d.dailyClose.staffBreakdown,
-              ...commissionReserve(d.dailyClose),
-            }
-          : {
-              date: d.date,
-              closed: false,
-              incomeTotal: d.preview.incomeTotal,
-              expenseTotal: d.preview.expenseTotal,
-              netAmount: d.preview.netAmount,
-              staffBreakdown: d.preview.staffBreakdown,
-              ...commissionReserve(d.preview),
-            }
-      ),
+      days: days.map((d) => {
+        if (d.closed) {
+          const totals = closeAdjustmentTotals(d.dailyClose);
+          return {
+            date: d.date,
+            closed: true,
+            incomeTotal: Number(d.dailyClose.incomeTotal),
+            ...totals,
+            originalExpenseTotal: Number(d.dailyClose.expenseTotal),
+            originalNetAmount: Number(d.dailyClose.netAmount),
+            canAdjustExpenses: !d.dailyClose.financialPeriodId,
+            staffBreakdown: d.staffBreakdown ?? d.dailyClose.staffBreakdown,
+            ...commissionReserve({ ...d.dailyClose, netAmount: totals.netAmount }),
+          };
+        }
+        return {
+          date: d.date,
+          closed: false,
+          incomeTotal: d.preview.incomeTotal,
+          expenseTotal: d.preview.expenseTotal,
+          netAmount: d.preview.netAmount,
+          staffBreakdown: d.preview.staffBreakdown,
+          ...commissionReserve(d.preview),
+        };
+      }),
     });
   } catch (error) {
     console.error("[FinancialHistory] Error:", error);

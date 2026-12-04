@@ -37,20 +37,15 @@ function createGenerateFinancialPeriodUseCase({
       throw new DuplicateFinancialPeriodError(periodStart, periodEnd);
     }
 
-    const expectedDates = enumerateDates(start, end);
-    const dailyCloses = await dailyCloseRepository.listByDateRange(tenantId, start, end);
-
-    const missingDates = findMissingDates(expectedDates, dailyCloses);
-    if (missingDates.length > 0) {
-      throw new IncompleteFinancialPeriodError(missingDates);
-    }
-
-    const summary = summarizePeriod(dailyCloses);
-    const dailyCloseIds = dailyCloses.map((d) => d.id);
-
     let financialPeriod;
     try {
       financialPeriod = await unitOfWork.run(async (ctx) => {
+        const expectedDates = enumerateDates(start, end);
+        const dailyCloses = await dailyCloseRepository.listByDateRange(tenantId, start, end, ctx);
+        const missingDates = findMissingDates(expectedDates, dailyCloses);
+        if (missingDates.length > 0) throw new IncompleteFinancialPeriodError(missingDates);
+        const summary = summarizePeriod(dailyCloses);
+        const dailyCloseIds = dailyCloses.map((d) => d.id);
         const period = await financialPeriodRepository.create(
           {
             tenantId,
@@ -73,7 +68,7 @@ function createGenerateFinancialPeriodUseCase({
         }
 
         return period;
-      });
+      }, { isolationLevel: "Serializable" });
     } catch (err) {
       if (err && err.code === "UNIQUE_FINANCIAL_PERIOD_VIOLATION") {
         throw new DuplicateFinancialPeriodError(periodStart, periodEnd);

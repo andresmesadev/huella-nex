@@ -10,6 +10,7 @@ const request = require("../backend/node_modules/supertest");
 const prisma = require("../backend/src/lib/prisma");
 const { civilDateKey, civilDateLabel } = require("../backend/src/contexts/shared/business-day");
 const { allowVeterinaryDashboard } = require("../backend/src/middleware/allowVeterinaryDashboard");
+const { closeAdjustmentTotals, summarizePeriod } = require("../backend/src/contexts/finance/domain/rules/financial-summary.rules");
 const publish = mock.method(require("../backend/src/contexts/events"), "registerDomainEvent", async () => {});
 const routes = require("../backend/src/routes/dashboard/expenses.routes");
 
@@ -17,7 +18,7 @@ function client(tenantId, type = "admin") {
   const app = express();
   app.use(express.json(), (req, _res, next) => {
     req.tenant = { tenantId };
-    req.actor = { type, name: "Administrador de prueba" };
+    req.actor = { type, name: "Administrador de prueba", email: "sintetico@example.invalid" };
     next();
   }, allowVeterinaryDashboard, routes);
   return request(app);
@@ -169,6 +170,30 @@ test("Fixed expenses schedule real dates and confirm only one active payment", a
     assert(!newMonth.installments.some(row => row.scheduleId === prepaidSalary.id));
     assert.deepEqual(newMonth.installments.filter(row => row.scheduleId === changedSalary.id)
       .map(row => [row.dueOn, row.expectedAmount, row.payment]), [["2090-03-10", 2400000, null]]);
+
+    const adjustmentPath = "/expenses/close-adjustments";
+    const adjustment = { id: randomUUID(), date: "2024-02-29", amount: 1173000, category: "salary",
+      description: "Saldo nómina de prueba", paymentMethod: "transfer", reason: "Pago omitido en el cierre original." };
+    await client(tenantId, "receptionist").post(adjustmentPath).send(adjustment).expect(403);
+    await api.post(adjustmentPath).send({ ...adjustment, date: "2024-02-28" }).expect(400);
+    await api.post(adjustmentPath).send({ ...adjustment, reason: " " }).expect(400);
+    await api.post(adjustmentPath).send(adjustment).expect(201);
+    await api.post(adjustmentPath).send(adjustment).expect(200);
+    await api.post(adjustmentPath).send({ ...adjustment, amount: 1 }).expect(400);
+    const { PrismaDailyCloseRepository } = require("../backend/src/contexts/finance/infrastructure/persistence/prisma-daily-close.repository");
+    const closeRepository = new PrismaDailyCloseRepository();
+    const original = await closeRepository.findByDate(tenantId, civilDateLabel(adjustment.date));
+    assert.equal(Number(original.expenseTotal), 0);
+    assert.equal(Number(original.netAmount), 0);
+    assert.deepEqual(closeAdjustmentTotals(original), { adjustmentTotal: 1173000, expenseTotal: 1173000, netAmount: -1173000 });
+    assert.equal(summarizePeriod([original]).netAmount, -1173000);
+    const reloadedCashbox = (await api.get("/metrics/cashbox").query({ date: adjustment.date }).expect(200)).body;
+    assert.equal(reloadedCashbox.expenseCount, 1);
+    assert.equal(reloadedCashbox.totalExpenses, 1173000);
+    assert.equal(reloadedCashbox.expenses[0].closeAdjustmentReason, adjustment.reason);
+    await api.post("/expenses/" + adjustment.id + "/void").send({ reason: "Verificar reversión de ajuste" }).expect(200);
+    const restoredClose = await closeRepository.findByDate(tenantId, civilDateLabel(adjustment.date));
+    assert.deepEqual(closeAdjustmentTotals(restoredClose), { adjustmentTotal: 0, expenseTotal: 0, netAmount: 0 });
   } finally {
     try {
       await prisma.$transaction([

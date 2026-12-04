@@ -4,6 +4,8 @@ const prisma = require("../../lib/prisma");
 const { paymentTotals } = require('../../contexts/finance/domain/payment-allocation');
 const { HistoryQueryError, readHistoryQuery, readFinancialHistoryPage } = require("./financial-history-page");
 const { getBogotaYmd, bogotaDayStart } = require("./shared");
+const { civilDateLabel, civilDayBounds } = require("../../contexts/shared/business-day");
+const { actorSnapshot } = require("../../services/dashboard-access.service");
 const { registerExpense, voidExpense, fixedExpenses } = require("../../contexts/finance");
 const { FixedExpenseError } = require("../../contexts/finance/application/fixed-expenses");
 const {
@@ -25,6 +27,8 @@ function mapExpense(e) {
     description: e.description,
     amount: Number(e.amount),
     fixedExpenseId: e.fixedExpenseId ?? e.deletedFixedExpenseId ?? null,
+    adjustedDailyCloseId: e.adjustedDailyCloseId ?? null,
+    closeAdjustmentReason: e.closeAdjustmentReason ?? null,
     paymentMethod: e.paymentMethod,
     notes: e.notes ?? null,
     createdAt: e.createdAt.toISOString(),
@@ -146,6 +150,32 @@ router.post("/expenses", async (req, res) => {
   }
 });
 
+router.post("/expenses/close-adjustments", async (req, res) => {
+  if (!req.access?.capabilities.administration) return res.status(403).json({ error: "La corrección del cierre requiere acceso administrativo." });
+  try {
+    const { id, date, amount, category, description, paymentMethod, reason } = req.body ?? {};
+    if (typeof date !== "string" || !/^[2-9]\d{3}-\d{2}-\d{2}$/.test(date)) {
+      return res.status(400).json({ error: "Indica la fecha real del pago." });
+    }
+    const day = civilDateLabel(date);
+    if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== date || date > getBogotaYmd()) {
+      return res.status(400).json({ error: "Indica una fecha de pago válida." });
+    }
+    const actor = actorSnapshot(req.actor, "adjustment");
+    const { start, end } = civilDayBounds(date);
+    const result = await registerExpense({
+      tenantId: req.tenant.tenantId, amount, category, description: typeof description === "string" ? description.trim() : "", paymentMethod,
+      date: new Date((start.getTime() + end.getTime()) / 2), responsible: actor.adjustmentActorName || req.actor?.email,
+      closeAdjustment: { id, actorId: actor.adjustmentActorId, reason },
+    });
+    return res.status(result.replayed ? 200 : 201).json(mapExpense(result.expense));
+  } catch (error) {
+    if (mapExpenseDomainError(res, error)) return;
+    console.error("[Dashboard] Closed-day expense adjustment failed:", error.code || error.name);
+    res.status(503).json({ error: "No se pudo confirmar el ajuste. Comprueba el cierre o reintenta desde este formulario." });
+  }
+});
+
 // POST /expenses/:id/void — Entregable Puente: anulación (nunca edición).
 router.post("/expenses/:id/void", async (req, res) => {
   try {
@@ -154,7 +184,8 @@ router.post("/expenses/:id/void", async (req, res) => {
 
     if (typeof reason !== "string" || !reason.trim()) return res.status(400).json({ error: "Indica el motivo de la anulación." });
 
-    const { expense } = await voidExpense({ tenantId, expenseId: req.params.id, reason });
+    const adjustmentActorId = req.access?.capabilities.administration ? actorSnapshot(req.actor, "adjustment").adjustmentActorId : null;
+    const { expense } = await voidExpense({ tenantId, expenseId: req.params.id, reason, adjustmentActorId });
 
     res.json(mapExpense(expense));
   } catch (error) {
@@ -285,6 +316,7 @@ router.get("/metrics/cashbox", async (req, res) => {
       expenses: expenses.map((e) => ({
         id: e.id,
         fixedExpenseId: e.fixedExpenseId ?? e.deletedFixedExpenseId ?? null,
+        closeAdjustmentReason: e.closeAdjustmentReason ?? null,
         responsible: e.responsible ?? null,
         category: e.category,
         description: e.description,
