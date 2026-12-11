@@ -1,13 +1,23 @@
-# Custodia del registro de supresiones — preparación del 18/11/2026
+# Custodia del registro de supresiones
 
-Estado: diseño operativo pendiente de medios y responsables confirmados. No se creó un registro real, no se declararon cero supresiones y no se activó recuperación en producción. Complementa RESTORE_SUPPRESSION_REPLAY.md.
+El procedimiento se preparó el 18/11/2026. El **11/12/2026** Andrés confirmó
+la asignación de custodia y comunicó la aprobación de Lina de la revisión 1.
+Tras revisar los casos, Lina confirmó cero supresiones aplicables y cero casos
+pendientes que afectaran la restauración. Se verificó el registro con la
+huella que Lina entregó desde el medio privado separado bajo su control.
+El [ensayo con el respaldo de R2](DATABASE_BACKUP_AND_RESTORE.md#resultado-del-ensayo-del-11-de-diciembre-de-2026)
+comprobó esa revisión. El resultado y su vigencia corresponden a ese corte.
 
-## Responsabilidades a completar en privado
+## Responsabilidades confirmadas
 
-- Responsable de decidir alcance/conservación y acreditar la solicitud: por confirmar para la operación real.
-- Custodio del registro y sus revisiones: por designar; no se atribuye este rol automáticamente a la peluquería ni a Mateos Pet.
+- **Andrés** custodia el registro completo y sus revisiones versionadas.
+- **Lina** revisa y aprueba el alcance de las decisiones y conserva la
+  referencia vigente, incluida su huella SHA-256, en un medio privado separado
+  con control de modificación independiente del registro de Andrés.
 - Operador que restaura: persona acreditada, con copia de trabajo de solo lectura y acceso temporal.
-- Suplencia y recuperación de acceso: por designar. Si Andrés ocupa varios roles inicialmente, documentar esa concentración; no afirmar separación de personas inexistente.
+- Las ubicaciones, permisos específicos y evidencias de aprobación se
+  conservan en privado. La suplencia y la recuperación de acceso quedan por
+  acreditar.
 
 ## Tres elementos que no deben confundirse
 
@@ -44,4 +54,8 @@ Ante pérdida de B, credencial comprometida, copia antigua, revisión ausente o 
 - Comprobar que el suplente autorizado puede operar, o documentar la indisponibilidad hasta que vuelva el único custodio.
 - Revisar conservación y eliminación de copias de trabajo. No declarar borrado físico irreversible por borrar archivos.
 
-Estos controles sobre cuentas/proveedores REALES están pendientes. El ensayo sintético reproduce separación lógica, integridad, vencimiento y discrepancias; no prueba ACL, MFA, suplencia o recuperación de medios externos.
+El ensayo del 11/12 confirmó la coincidencia del archivo con la huella que
+Lina obtuvo de su medio privado separado, según su confirmación comunicada
+por Andrés. La prueba directa de permisos y MFA, la suplencia y la
+recuperación de los medios de custodia ante pérdida de acceso quedan por
+acreditar.

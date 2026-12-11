@@ -3,8 +3,14 @@
 - **Versión inicial:** `2.39.8`
 - **Frecuencia VPS vigente desde el 26/10:** cada 30 minutos, minutos 00 y 30 UTC, sin demora aleatoria; ejecución persistente si se omitió una ventana
 - **Retención:** 14 días
-- **Ubicación:** `/var/backups/mateos-pet-ai` en la VPS
+- **Ubicación:** `/var/backups/mateos-pet-ai` en la VPS y copia cifrada en el
+  prefijo `postgres/` del bucket privado de R2 `huella-nex-backups`.
 - **Cifrado:** `age`, usando la clave pública SSH del operador
+
+Para recuperar la base sin acceder a producción, seguir el
+[procedimiento de restauración desde R2](#restauración-aislada-desde-r2).
+
+## Antecedente de la copia en el equipo local
 
 **Decisión final del operador — 28/10/2026, 14:31 Colombia:** retirar la tarea
 local `MateosPetAI-OffsiteBackup`, que correspondía a una prueba. Se comprobó
@@ -16,8 +22,9 @@ carpetas de respaldo descargadas. No se borraron datos ni claves.
 El timer de la VPS permanece activo cada 30 minutos; su ejecución de las 14:30
 terminó con `Result=success` y estado 0. No se conectó Google Drive ni otro
 destino externo nuevo. Las copias locales dejan de actualizarse automáticamente.
-Los ensayos siguientes documentan la configuración vigente en sus fechas; el
-objetivo de copia externa reciente ya no está cubierto por una tarea automática.
+En ese corte dejó de actualizarse la copia externa del equipo del operador.
+Posteriormente se comprobó el envío automático independiente a R2 en el
+[ensayo del 11/11](R2_INDEPENDENT_RECOVERY_DRILL_20261111.md).
 La aplicación y la generación de respaldos en la VPS funcionan sin el equipo
 del centro. Ver
 [separación del producto y su infraestructura](../ALCANCE_DEL_PRODUCTO.md).
@@ -144,10 +151,11 @@ documentados y no se certifica reconstruir una VPS perdida en una hora.
 - `scripts/run-offsite-backup-task.ps1`: ejecuta la copia desde el Programador de tareas con rutas absolutas.
 - `deploy/systemd/mateos-pet-ai-backup.{service,timer}`: respaldo VPS cada 30 minutos.
 
-La imagen `postgres:18-alpine` fija la herramienta de copia. La restauración usa
-`pgvector/pgvector:0.8.6-pg18-bookworm`, porque el esquema contiene columnas
-vectoriales. `age` se instala desde su publicación oficial y se verifica contra
-el SHA-256 publicado.
+La imagen `postgres:18-alpine` proporciona la herramienta de copia. La
+restauración exige una imagen compatible de PostgreSQL con pgvector, porque
+el esquema contiene columnas vectoriales. Usar la imagen validada para la
+publicación que se recupera. `age` se obtiene de su publicación oficial y se
+verifica contra el SHA-256 publicado.
 
 ## Instalación en la VPS
 
@@ -175,26 +183,105 @@ Un respaldo válido es un directorio `mateos-pet-ai-YYYYMMDDTHHMMSSZ` que contie
 - `SHA256SUMS`
 - `manifest.txt`
 
-## Recuperación
+## Restauración aislada desde R2
 
-**Cambio preparado el 17/11, sin desplegar por este trabajo:** el script actual exige un registro externo de supresiones, su huella confiable y una imagen local para el replay. Completar los requisitos del [procedimiento de replay](RESTORE_SUPPRESSION_REPLAY.md) antes de usar el comando siguiente. La restauración solo declara éxito después de aplicar y verificar el registro. Los ensayos históricos conservan el alcance de su fecha.
+Ejecutar en el Docker del equipo de recuperación. Esta prueba recupera
+PostgreSQL en un contenedor temporal con red `none` y sin puertos publicados.
+La descarga sale directamente de R2. El ensayo no necesita acceso a la VPS,
+credenciales de la aplicación ni conexión a la base productiva.
 
+### Preparar y verificar las entradas
 
-1. Copiar el directorio cifrado desde la VPS al equipo de recuperación.
-2. Instalar `age` y Docker en ese equipo.
-3. Ejecutar el ensayo con la clave SSH privada correspondiente:
+1. Abrir el bucket privado `huella-nex-backups` con acceso de lectura. En
+   `postgres/`, elegir el conjunto completo con el sello UTC más reciente.
+   Registrar la hora de la copia y su antigüedad al iniciar la recuperación.
+   Descargar al directorio temporal privado del equipo los tres objetos del
+   **mismo** conjunto: `database.dump.age`, `SHA256SUMS` y `manifest.txt`.
+   Comparar el sello, el tamaño y el SHA-256 del archivo cifrado con el
+   manifiesto y ejecutar `sha256sum --strict -c SHA256SUMS` dentro del directorio.
+2. Obtener de **Andrés** el registro completo versionado y de **Lina** la
+   referencia vigente desde el medio privado separado que ella controla.
+   Comparar `registerId`, revisión, emisión y vencimiento, comprobar que la
+   revisión corresponda a la última aprobación y calcular el SHA-256 de los
+   bytes exactos del registro con `sha256sum /ruta/privada/registro-vigente.json`.
+   El resultado debe coincidir con la huella obtenida del medio de Lina. El
+   registro debe estar completo, aprobado y vigente, con una ventana máxima
+   de 24 horas. Una revisión vacía requiere confirmación expresa de Lina.
+   Consultar el [procedimiento de custodia](SUPPRESSION_REGISTER_CUSTODY.md).
+3. Tener Git Bash o Bash, `age`, Docker local y la identidad de descifrado
+   correspondiente en el equipo de recuperación. Tener disponibles una
+   imagen compatible de PostgreSQL con pgvector y una imagen backend local
+   revisada con Node y `pg` para reaplicar el registro. Verificar el contexto
+   de Docker antes de ejecutar el comando. En Windows, usar las rutas absolutas
+   de Git Bash, como `/c/Users/usuario/...`.
+
+### Ejecutar y verificar
+
+En el ejemplo se usa la imagen de PostgreSQL 18.7 con pgvector 0.8.7 del
+ensayo del 11/12. Sustituir las rutas, la huella y el conteo esperado por los
+de la intervención. Introducir la huella desde la referencia independiente de
+Lina. El SHA-256 de `SHA256SUMS` verifica el respaldo y corresponde a otro archivo.
 
 ```bash
+export HUELLA_RESTORE_SUPPRESSION_JOURNAL='/ruta/privada/registro-vigente.json'
+export HUELLA_RESTORE_SUPPRESSION_SHA256='<SHA-256 custodiado por Lina>'
+export HUELLA_RESTORE_REPLAY_IMAGE='huella-nex-r2-drill-backend:local'
+export MATEOS_BACKUP_PG_IMAGE='pgvector/pgvector@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782'
+export MATEOS_RESTORE_EXPECT_MIGRATIONS='79'
+export MATEOS_RESTORE_REQUIRED_TABLES='Tenant,User,Pet,Appointment,Expense,DailyClose,Commission'
+
 ./scripts/restore-database-drill.sh \
   /ruta/absoluta/mateos-pet-ai-YYYYMMDDTHHMMSSZ \
-  /ruta/absoluta/ssh-key-2026-08-25.key
+  /ruta/privada/identidad-de-descifrado
 ```
 
-El comando verifica la suma, descifra por flujo de datos, restaura en un
-PostgreSQL aislado, comprueba que existan tablas y migraciones, y destruye el
-contenedor temporal y sus volúmenes anónimos al terminar, también ante fallos.
-El contenedor no tiene red ni puertos publicados. Para una recuperación real se debe ensayar
-primero de esta manera y luego aprobar explícitamente el destino definitivo.
+El script verifica la suma del respaldo y descifra por tubería a
+`pg_restore --exit-on-error`. Luego reaplica el registro y exige el recibo
+`verified: true`. Comprobar que el recibo coincide con la revisión y la huella
+vigentes y que el script termina con `restore drill passed`, las tablas
+requeridas y todas las migraciones esperadas.
+
+Para inspeccionar los datos antes de retirar el entorno, se puede conservar
+temporalmente el contenedor de ensayo mediante
+`MATEOS_RESTORE_KEEP_CONTAINER=true`. Verificar que sea el contenedor creado
+para esta ejecución, con la etiqueta `com.mateos.operation=restore-drill`, red
+`none` y sin puertos. Hacer consultas de solo lectura con `docker exec` a
+`mateos_restore_drill` para comprobar índices válidos, restricciones validadas,
+respuesta de pgvector y conteos agregados de las tablas operativas. Al terminar,
+retirar ese contenedor por su ID exacto junto con su volumen anónimo y
+comprobar que ambos desaparecieron. Si se usa el modo predeterminado, el
+script se encarga de esa limpieza, también ante fallos. Retirar la copia
+cifrada de trabajo y conservar únicamente el recibo y evidencia operativa
+mínima, fuera de Git si contienen datos privados.
+
+Si faltan objetos, la copia no coincide con el manifiesto, la referencia de
+Lina falta o discrepa, el registro venció, existe una decisión sin resolver o
+falla el ensayo, detener la recuperación. Revisar la copia o el registro con
+sus custodios y repetir en otro contenedor temporal una vez resuelto.
+
+### Resultado del ensayo del 11 de diciembre de 2026
+
+- **Copia de origen.** `mateos-pet-ai-20261211T170005Z`, generada a las
+  **12:00:05 p. m. de Colombia**. Era el conjunto completo más reciente al
+  iniciar el ensayo. Se descargaron directamente de R2 los tres objetos y se
+  verificó el SHA-256 del archivo cifrado de **785.244 bytes**.
+- **Registro.** Revisión 1 de `huella-nex-mateos-pet`, con cero decisiones
+  aplicables y cero casos pendientes según la revisión confirmada por Lina.
+  Coincidió con la huella que Lina entregó desde su medio privado separado.
+  El recibo del replay devolvió `verified: true`.
+- **Integridad.** PostgreSQL **18.7** con pgvector **0.8.7** restauró **82
+  tablas y 79 migraciones aplicadas**. Pasaron las comprobaciones de las siete
+  tablas requeridas, con **cero índices inválidos y cero restricciones sin
+  validar**. La prueba del operador de distancia vectorial devolvió el valor
+  esperado.
+- **Lectura de datos.** En la copia se contaron **207 citas, 342 mascotas,
+  29 gastos, 261 comisiones y 27 cierres diarios**. Son conteos de esa copia.
+- **Tiempo y alcance.** Alrededor de **10 segundos** desde la preparación
+  local tras la descarga hasta confirmar los resultados. Se retiraron el
+  contenedor, su volumen y los archivos temporales. El ensayo cubrió la
+  recuperación de PostgreSQL en aislamiento. La reconstrucción de la VPS
+  y la habilitación de la aplicación o de sus integraciones quedan fuera
+  de esa medición.
 
 ## Comprobaciones de esquema opcionales
 

@@ -19,7 +19,7 @@ Se aplicaron los tres ajustes transversales aceptados por el responsable del pro
 
 Implementación compartida: [validación de controles](../../frontend/lib/form-feedback.ts), [feedback accesible](../../frontend/components/dashboard/form-feedback.tsx).
 
-Integración: [registro de propietario y mascotas](../../frontend/components/dashboard/new-owner-pets-sheet.tsx), [nueva mascota](../../frontend/components/dashboard/new-pet-sheet.tsx), [componente de cliente simple](../../frontend/components/dashboard/new-client-sheet.tsx). El componente de cliente simple actualmente no tiene consumidores; los recorridos de navegador verificaron los dos formularios utilizados por el aplicativo.
+Integración: [registro de propietario y mascotas](../../frontend/components/dashboard/new-owner-pets-sheet.tsx), [nueva mascota](../../frontend/components/dashboard/new-pet-sheet.tsx), [componente de cliente simple](https://github.com/andresmesadev/huella-nex/blob/10082c11b1d59b23ecb580873d6f412c665040f4/frontend/components/dashboard/new-client-sheet.tsx). El componente de cliente simple actualmente no tiene consumidores; los recorridos de navegador verificaron los dos formularios utilizados por el aplicativo.
 
 ### Carga entre pantallas
 

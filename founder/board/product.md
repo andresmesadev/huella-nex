@@ -1,7 +1,7 @@
 # Lente Product — Huella Nex
 
 **Score: 6/10 | Vote: FUND IF**  
-Corte: 19/11/2026. Juicio sobre invertir recursos para convertir el producto actual en negocio comercial; no representa financiación ni una opinión atribuible a las personas citadas por la lente. Aplico exclusivamente foco, experiencia completa, sencillez y cuidado del producto, según [la lente Product](C:/Users/andre/.codex/plugins/cache/founder-skill/founder-skill/1.0.0/skills/founder-board/lenses.md).
+Corte: 19/11/2026. Juicio sobre invertir recursos para convertir el producto actual en negocio comercial; no representa financiación ni una opinión atribuible a las personas citadas por la lente. Aplico exclusivamente foco, experiencia completa, sencillez y cuidado del producto, según la lente Product de `lenses.md` en `founder-board` 1.0.0.
 
 ## Qué es fuerte
 

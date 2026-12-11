@@ -2,6 +2,11 @@
 
 Procedimiento preparado el 17/11/2026 por solicitud de Andrés. No desplegado ni activado en producción por este trabajo. Complementa `DATABASE_BACKUP_AND_RESTORE.md` y el diseño `docs/architecture/restore-suppression-replay-20261117.md`.
 
+El [ensayo aislado del 11/12/2026](DATABASE_BACKUP_AND_RESTORE.md#resultado-del-ensayo-del-11-de-diciembre-de-2026)
+recuperó el respaldo completo de R2 y verificó la revisión 1 aprobada. Para
+repetirlo, consultar el [procedimiento desde R2](DATABASE_BACKUP_AND_RESTORE.md#restauración-aislada-desde-r2)
+y la [asignación vigente de custodia](SUPPRESSION_REGISTER_CUSTODY.md).
+
 ## Qué cambia
 
 `scripts/restore-database-drill.sh` sigue restaurando a PostgreSQL temporal, sin puertos y con red `none`. Ahora exige un registro de supresiones externo al respaldo y una referencia SHA-256 confiable. Tras `pg_restore`, ejecuta obligatoriamente el helper antes de declarar éxito. No arranca el dashboard ni abre la base a usuarios.
