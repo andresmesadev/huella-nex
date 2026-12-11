@@ -1,5 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { createRequire } = require('node:module');
 const fs = require('node:fs'), vm = require('node:vm');
 const ts = require('../frontend/node_modules/typescript');
 const context = { exports: {}, Intl, Date, URLSearchParams };
@@ -84,9 +85,15 @@ test('Excel se abre con cuatro hojas, participaciÃ³n profesional e importes numÃ
   const brand = { exports: {} };
   new Function('exports', ts.transpileModule(fs.readFileSync(require.resolve('../frontend/lib/product-brand.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)(brand.exports);
   const exportsContext = { exports: {} };
-  const compiled = ts.transpileModule(fs.readFileSync(require.resolve('../frontend/lib/pos-report-export.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const adapterPath = require.resolve('../frontend/lib/pos-report-export.ts');
+  const requireFromAdapter = createRequire(adapterPath);
+  const compiled = ts.transpileModule(fs.readFileSync(adapterPath, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
   // ExcelJS checks row arrays in its own realm; execute this adapter in Node's realm.
-  new Function('exports', 'require', compiled)(exportsContext.exports, name => name === 'exceljs' ? Excel : name === './product-brand' ? brand.exports : context.exports);
+  new Function('exports', 'require', compiled)(exportsContext.exports, name => {
+    if (name === './product-brand') return brand.exports;
+    if (name === './pos-reports') return context.exports;
+    return requireFromAdapter(name);
+  });
   const same = { ...summary, establishment: { id: 'tenant-a', name: '=HYPERLINK("https://invalid")' }, revenue: { ...metric, value: breakdown.total } };
   const buffer = await exportsContext.exports.createReportWorkbook(same, breakdown);
   const book = new Excel.Workbook(); await book.xlsx.load(buffer);

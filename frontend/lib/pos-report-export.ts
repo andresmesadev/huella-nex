@@ -1,10 +1,11 @@
-import { Workbook } from "exceljs";
+// Keep the Node.js streaming reader and its S3 dependency out of the report bundle.
+import ExcelJS from "exceljs/dist/exceljs.min.js";
 import { PRODUCT_NAME } from "./product-brand";
 import { KIND_LABELS, METHOD_LABELS, reportComparisonText, reportDateKey, reportRange, reportsAgree, type ReportSummary, type ReportBreakdown } from "./pos-reports";
 
 export async function createReportWorkbook(summary: ReportSummary, breakdown: ReportBreakdown) {
   if (!reportsAgree(summary, breakdown)) throw new Error("Actualiza el resumen y el desglose antes de exportar.");
-  const book = new Workbook();
+  const book = new ExcelJS.Workbook();
   book.creator = PRODUCT_NAME;
   book.created = new Date(summary.asOf);
   const overview = book.addWorksheet("Resumen");
