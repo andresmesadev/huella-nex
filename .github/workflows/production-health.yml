@@ -2,62 +2,101 @@ name: Production health alert
 
 on:
   schedule:
-    # Comprobación independiente de la base de datos alojada en la VPS.
-    - cron: "5 * * * *"
+    # UTC. Offset from the top of the hour. GitHub may delay scheduled runs.
+    - cron: "3-58/5 * * * *"
   workflow_dispatch:
     inputs:
       controlled_failure:
-        description: "Ejecutar una prueba controlada de la alerta"
+        description: "Simular ambos servicios inaccesibles sin modificar producción"
         required: false
         default: false
         type: boolean
 
-permissions:
-  contents: read
+# Public HTTPS checks only. No checkout, repository token permissions or secrets.
+permissions: {}
 
 concurrency:
-  group: production-health
-  cancel-in-progress: true
+  group: production-health-${{ github.event_name }}
+  cancel-in-progress: false
 
 jobs:
   monitor:
     runs-on: ubuntu-latest
+    timeout-minutes: 4
     steps:
-      - name: Check API and inbound worker
+      - name: Check Huella Nex login and backend independently
+        shell: bash
         env:
           CONTROLLED_FAILURE: ${{ inputs.controlled_failure || 'false' }}
-          HEALTH_URL: https://bot.nexoweb.co/api/health
         run: |
-          if [[ "$CONTROLLED_FAILURE" == "true" ]]; then
-            echo "Controlled observability alert test"
-            exit 1
-          fi
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from 'node:fs';
+          import { setTimeout as wait } from 'node:timers/promises';
 
-          http_code=$(curl --silent --show-error --max-time 25 \
-            --output "$RUNNER_TEMP/health.json" --write-out "%{http_code}" \
-            "$HEALTH_URL")
+          const simulated = process.env.CONTROLLED_FAILURE === 'true';
+          const label = simulated ? '[SIMULACIÓN] ' : '';
+          const targets = [
+            ['Frontend', 'https://app.nexoweb.co/login'],
+            ['Backend', 'https://bot.nexoweb.co/api/health'],
+          ];
 
-          node - "$http_code" "$RUNNER_TEMP/health.json" <<'NODE'
-          const fs = require("fs");
-          const [httpCode, path] = process.argv.slice(2);
-          const health = JSON.parse(fs.readFileSync(path, "utf8"));
-          const paused = health?.services?.inboundWorker === "paused" &&
-            health?.workers?.inbound?.status === "paused" &&
-            health?.workers?.inbound?.healthy === true && health?.workers?.inbound?.consecutiveFailures === 0;
-          const workerOk = ["ok", "starting"].includes(health?.services?.inboundWorker) || paused;
-          const healthy = httpCode === "200" && health?.status === "ok" &&
-            health?.services?.database === "ok" && health?.services?.openai === "ok" && workerOk;
-          if (!healthy) {
-            console.error("Production health or inbound worker is degraded", {
-              httpCode,
-              status: health?.status,
-              services: health?.services,
-              version: health?.version,
+          async function check(name, url) {
+            if (simulated) throw new Error('conexión fallida simulada');
+            const res = await fetch(url, {
+              signal: AbortSignal.timeout(25000),
+              redirect: 'manual',
+              headers: { 'Cache-Control': 'no-cache', 'User-Agent': 'HuellaNex-Health/1.0' },
             });
-            process.exit(1);
+            if (res.status !== 200) throw new Error('HTTP ' + res.status);
+            if (name === 'Frontend') {
+              const html = await res.text();
+              if (!res.headers.get('content-type')?.includes('text/html') ||
+                  !/<title>Huella Nex/i.test(html) ||
+                  !html.includes('name="email"') || !html.includes('name="password"')) {
+                throw new Error('página de acceso incompleta');
+              }
+              return;
+            }
+            const health = await res.json().catch(() => null);
+            const services = health?.services;
+            const inbound = health?.workers?.inbound;
+            const paused = services?.inboundWorker === 'paused' && inbound?.status === 'paused' &&
+              inbound.healthy === true && inbound.consecutiveFailures === 0;
+            const workerOk = ['ok', 'starting'].includes(services?.inboundWorker) || paused;
+            if (health?.status !== 'ok' || services?.database !== 'ok' ||
+                services?.openai !== 'ok' || !workerOk) {
+              throw new Error('salud, base de datos, OpenAI o trabajador de entrada degradado');
+            }
           }
-          console.log("Production health and inbound worker are healthy", {
-            version: health.version,
-            services: health.services,
-          });
+
+          async function probe([name, url]) {
+            for (let attempt = 1; attempt <= 3; attempt++) {
+              const start = Date.now();
+              try {
+                await check(name, url);
+                const ms = Date.now() - start;
+                console.log(name, 'HTTP 200 verificado', ms, 'ms, intento', attempt);
+                return { name, ok: true, detail: 'HTTP 200 verificado en ' + ms + ' ms (intento ' + attempt + ')' };
+              } catch (error) {
+                const detail = error.name === 'TimeoutError' ? 'tiempo agotado' :
+                  error.cause?.code || error.message;
+                console.log(label + name, 'intento', attempt, detail);
+                if (attempt === 3) return { name, ok: false, detail };
+                await wait(10000);
+              }
+            }
+          }
+
+          const results = await Promise.all(targets.map(probe));
+          const failed = results.filter(r => !r.ok);
+          const title = label + (failed.length === 2 ? 'Ambos servicios fallan. Posible caída de la VPS o de la red' :
+            failed.length ? failed[0].name + ' con fallo' : 'Frontend y backend operativos');
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+            '## ' + title, '', new Date().toISOString(), '',
+            ...results.map(r => '- ' + r.name + ' · ' + r.detail), '',
+          ].join('\n'));
+          if (failed.length) {
+            console.log('::error::' + title + ' tras tres intentos');
+            process.exitCode = 1;
+          }
           NODE
