@@ -20,11 +20,40 @@ const build=()=>{
   app.use(limits.dashboardProxyRateLimit,resolveTenant,limits.dashboardRateLimit);
   app.get('/read',(_req,res)=>res.json({ok:true}));
   app.get('/access',(_req,res)=>res.json({ok:true}));
+  app.get('/service-status', (_req, res) => res.sendStatus(200));
+  app.post('/grooming/transport/quote', (_req, res) => res.sendStatus(200));
+  app.put('/appointments/:id/transport', (_req, res) => res.sendStatus(200));
+  app.patch('/appointments/:id', (_req, res) => res.sendStatus(200));
+  app.post('/appointments', (_req, res) => res.sendStatus(200));
   return app;
 };
 const read=(app,id,tenant='capacity-tenant')=>request(app).get('/read')
   .set('X-Internal-Token','capacity-test-only').set('X-Tenant-Id',tenant)
   .set('X-Staff-Id',id).set('X-Staff-Session-Version','1');
+
+test('quotes and status share reads while appointment writes stay independently bounded', async () => {
+  const app = build();
+  const operator = (method, path, staff = 'capacity-a', tenant = 'capacity-tenant') =>
+    request(app)[method](path)
+      .set('X-Internal-Token', 'capacity-test-only').set('X-Tenant-Id', tenant)
+      .set('X-Staff-Id', staff).set('X-Staff-Session-Version', '1');
+  for (let i = 0; i < 30; i++) {
+    await operator('get', '/service-status').expect(200);
+    await operator('post', '/grooming/transport/quote').expect(200);
+  }
+  await operator('post', '/grooming/transport/quote/?refresh=1').expect(429).expect('Retry-After', /^\d+$/);
+  await operator('get', '/read').expect(429);
+  for (let i = 0; i < 30; i++) {
+    await operator('put', `/appointments/${i}/transport`).expect(200);
+    await operator('patch', `/appointments/${i}`).expect(200);
+  }
+  await operator('post', '/appointments').expect(429);
+  const blocked = await operator('put', '/appointments/new/transport').expect(429);
+  expect(blocked.body.error).toContain(`${blocked.headers['retry-after']} s`);
+  await operator('patch', '/appointments/new', 'capacity-b').expect(200);
+  await operator('patch', '/appointments/new', 'capacity-a', 'another-tenant').expect(200);
+  await operator('get', '/access').expect(200);
+});
 
 test('three validated operators sharing one proxy IP have independent dashboard budgets',async()=>{
   const app=build();

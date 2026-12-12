@@ -25,12 +25,25 @@ const dashboardKey = (req) => {
   const identity = "actor:" + createHash("sha256").update(JSON.stringify([
     req.tenant.tenantId ?? "central", ...principal,
   ])).digest("hex");
-  // Permission probes run during navigation, prefetch and workspace refresh.
-  // A busy cash/clinical screen must not consume their budget and resemble a
-  // revoked session. Authentication precedes BOTH bounded actor buckets.
-  const accessProbe = ["GET", "HEAD"].includes(req.method) && ["/access", "/access/"].includes(req.path);
-  return identity + (accessProbe ? ":access" : ":operations");
+  // Only the authenticated actor gets separate budgets. Never key by a
+  // caller-supplied category, appointment ID or arbitrary request path.
+  if (req.method === "GET" || req.method === "HEAD") {
+    return identity + (/^\/access\/?$/i.test(req.path) ? ":access" : ":reads");
+  }
+  // The quote takes a draft in the POST body but does not persist it.
+  if (req.method === "POST" && /^\/grooming\/transport\/quote\/?$/i.test(req.path)) {
+    return identity + ":reads";
+  }
+  return identity + ":writes";
 };
+function dashboardLimitReached(_req, res) {
+  const seconds = Number(res.getHeader("Retry-After"));
+  const error = Number.isInteger(seconds) && seconds > 0
+    ? `Demasiadas solicitudes. Vuelve a intentarlo en ${seconds} s.`
+    : rateLimitMessage;
+  res.status(429).json({ error });
+}
+
 const createDashboardRateLimits = () => ({
   // Choosing the ingress ceiling never grants access; resolveTenant still
   // authenticates token, establishment and staff session before the actor cap.
@@ -39,12 +52,12 @@ const createDashboardRateLimits = () => ({
     limit: req => typeof process.env.INTERNAL_API_SECRET === "string" && process.env.INTERNAL_API_SECRET &&
       req.headers["x-internal-token"] === process.env.INTERNAL_API_SECRET ? 300 : 60,
     standardHeaders: true, legacyHeaders: false,
-    handler: (_req, res) => res.status(429).send(rateLimitMessage),
+    handler: dashboardLimitReached,
   }),
   dashboardRateLimit: rateLimit({
     windowMs: 60 * 1000, limit: 60, keyGenerator: dashboardKey,
     standardHeaders: true, legacyHeaders: false,
-    handler: (_req, res) => res.status(429).send(rateLimitMessage),
+    handler: dashboardLimitReached,
   }),
 });
 const { dashboardProxyRateLimit, dashboardRateLimit } = createDashboardRateLimits();

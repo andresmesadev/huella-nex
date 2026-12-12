@@ -1,6 +1,7 @@
 ﻿"use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createAgendaReader, pollWhileVisible } from "@/lib/dashboard-polling";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { DashboardAccess } from "@/lib/dashboard-access";
@@ -129,7 +130,8 @@ export function TodaySchedule({ appointments: initial, initialReview = false, co
   const [selected, setSelected] = useState<TodayAppointment | null>(null);
   const [startInPriceEdit, setStartInPriceEdit] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
-  const [polling, setPolling] = useState(false);
+  const [pollingTenant, setPollingTenant] = useState<string | null>();
+  const polling = pollingTenant === tenant;
   const [refreshError, setRefreshError] = useState(false);
   const [page, setPage] = useState(1);
   useEffect(() => {
@@ -156,29 +158,42 @@ export function TodaySchedule({ appointments: initial, initialReview = false, co
   useEffect(() => { onAppointmentsChange?.(appointments); }, [appointments, onAppointmentsChange]);
   function changeFilter(next: HomeScheduleFilter) { if (onFilterChange) onFilterChange(next); else setOnlyNeedsAttention(next === "review"); }
 
-  const refresh = useCallback(async (silent = true) => {
-    if (!silent) setPolling(true);
+  const [readAgenda] = useState(createAgendaReader);
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    pending.current?.abort();
+    pending.current = null;
+  }, [tenant]);
+  const refresh = useCallback(async () => {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setPollingTenant(tenant);
     try {
-      const res = await fetch(proxyUrl(`/api/dashboard/appointments/today${tenant ? `?tenantId=${encodeURIComponent(tenant)}` : ""}`), {
-        cache: "no-store",
-      });
+      const res = await readAgenda(proxyUrl(`/api/dashboard/appointments/today${tenant ? `?tenantId=${encodeURIComponent(tenant)}` : ""}`), controller.signal);
+      if (controller.signal.aborted) return;
       if (res.ok) {
         const data: TodayAppointment[] = await res.json();
+        if (controller.signal.aborted) return;
         setAppointments(access ? homeAppointments(data, access) : data);
         setLastUpdated(new Date());
         setRefreshError(false);
         if (compact) router.refresh();
       } else setRefreshError(true);
-    } catch { setRefreshError(true); } finally {
-      if (!silent) setPolling(false);
+    } catch {
+      if (!controller.signal.aborted) setRefreshError(true);
+    } finally {
+      if (pending.current === controller) {
+        pending.current = null;
+        setPollingTenant(undefined);
+      }
     }
-  }, [tenant, compact, router, access]);
+  }, [tenant, compact, router, access, readAgenda]);
 
   // Auto-refresh every 30s
   useEffect(() => {
     if (compact) return;
-    const id = setInterval(() => refresh(true), POLL_INTERVAL_MS);
-    return () => clearInterval(id);
+    return pollWhileVisible(refresh, POLL_INTERVAL_MS);
   }, [refresh, compact]);
 
   useEffect(() => {
@@ -194,7 +209,7 @@ export function TodaySchedule({ appointments: initial, initialReview = false, co
             <span className="hidden text-sm text-muted-foreground sm:inline">{capitalized}</span>
             {access?.capabilities.finance && !compact && <DailyCloseSheet />}
             <button
-              onClick={() => refresh(false)}
+              onClick={() => void refresh()}
               disabled={polling}
               aria-label={polling ? "Actualizando la agenda" : `Actualizar ahora (última actualización ${formatTimeSince(lastUpdated)})`}
               className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50"

@@ -2,6 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, useEffect } from "react";
+import { createAgendaReader, pollWhileVisible } from "@/lib/dashboard-polling";
 import { CalendarPlus, ChevronLeft, ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -383,10 +384,10 @@ export function WeekCalendar({
     }
   }
 
+  const [readAgenda] = useState(createAgendaReader);
   useEffect(() => {
     if (preview) return;
-    const interval = setInterval(() => router.refresh(), 60_000);
-    return () => clearInterval(interval);
+    return pollWhileVisible(() => router.refresh(), 60_000);
   }, [router, preview]);
 
   const { mondayYmd } = data;
@@ -421,30 +422,28 @@ export function WeekCalendar({
 
   useEffect(() => {
     if (view !== "month" || preview) return;
-    let cancelled = false;
+    const controller = new AbortController();
     const key = `${selectedTenant ?? "current"}:${monthDate.year}-${monthDate.month}`;
     const params = new URLSearchParams({ year: String(monthDate.year), month: String(monthDate.month) });
     if (selectedTenant) params.set("tenantId", selectedTenant);
-    fetch(`/api/proxy/dashboard/appointments/month?${params}`, {
-      cache: "no-store",
-    })
+    readAgenda(`/api/proxy/dashboard/appointments/month?${params}`, controller.signal)
       .then((res) => {
         if (!res.ok) throw new Error("No se pudo cargar el mes");
         return res.json();
       })
       .then((json) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           if (!Array.isArray(json?.appointments)) throw new Error("Respuesta inválida");
           setMonthResult({ key, appointments: json.appointments, error: false });
         }
       })
       .catch(() => {
-        if (!cancelled) setMonthResult({ key, appointments: [], error: true });
+        if (!controller.signal.aborted) setMonthResult({ key, appointments: [], error: true });
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [view, monthDate.year, monthDate.month, preview, createdVersion, selectedTenant]);
+  }, [view, monthDate.year, monthDate.month, preview, createdVersion, selectedTenant, readAgenda]);
 
   function navigate(ymd: string) {
     const params = new URLSearchParams(searchParams.toString());

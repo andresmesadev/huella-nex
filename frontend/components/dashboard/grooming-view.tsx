@@ -3,6 +3,7 @@ import { useGroomerSelection } from './use-groomer-selection';
 import { AppointmentPaymentLink } from './appointment-payment-link';
 
 import { useEffect, useRef, useState } from "react";
+import { createAgendaReader, pollWhileVisible } from "@/lib/dashboard-polling";
 import Link from "next/link";
 import { groomingListFilters } from "@/lib/list-continuity";
 import { useListContinuity } from "@/lib/use-list-continuity";
@@ -52,13 +53,16 @@ export function GroomingView({ initialVisits, initialHasMore, initialError, tena
   const setView = (view: string) => continuity.update({ view, stage: "all" });
   const setStaffFilter = (staff: string) => continuity.update({ staff });
   const bootstrapped = useRef(false);
+  const [readAgenda] = useState(createAgendaReader);
   const loading = result.key !== key;
 
   useEffect(() => { const timer = setTimeout(() => setTerm(search.trim()), 300); return () => clearTimeout(timer); }, [search]);
   useEffect(() => {
-    const timer = setInterval(() => { setNow(Date.now()); if (!busy && !notesVisit && !detailVisit && !assignmentVisit && !confirm && !newOpen) setRefresh((value) => value + 1); }, 60_000);
-    return () => clearInterval(timer);
-  }, [busy, notesVisit, detailVisit, assignmentVisit, confirm, newOpen]);
+    return pollWhileVisible(() => {
+      setNow(Date.now());
+      if (!loading && !busy && !notesVisit && !detailVisit && !assignmentVisit && !confirm && !newOpen) setRefresh((value) => value + 1);
+    }, 60_000);
+  }, [loading, busy, notesVisit, detailVisit, assignmentVisit, confirm, newOpen]);
   useEffect(() => {
     const controller = new AbortController();
     const params = new URLSearchParams();
@@ -80,7 +84,7 @@ export function GroomingView({ initialVisits, initialHasMore, initialError, tena
     const params = new URLSearchParams({ date });
     if (term.length >= 2) params.set("search", term);
     if (tenantId) params.set("tenantId", tenantId);
-    void fetch(proxyUrl(`/api/dashboard/grooming/appointments?${params}`), { cache: "no-store", signal: controller.signal })
+    void readAgenda(proxyUrl(`/api/dashboard/grooming/appointments?${params}`), controller.signal)
       .then(async (response) => {
         const payload = await response.json() as { appointments?: GroomingVisit[]; hasMore?: boolean; error?: string };
         if (!response.ok || !Array.isArray(payload.appointments)) throw new Error(payload.error ?? "No se pudieron cargar las citas.");
@@ -88,7 +92,7 @@ export function GroomingView({ initialVisits, initialHasMore, initialError, tena
       })
       .catch((cause) => { if (!controller.signal.aborted) setResult({ key, appointments: [], hasMore: false, error: cause instanceof Error ? cause.message : "Intenta de nuevo." }); });
     return () => controller.abort();
-  }, [date, term, refresh, tenantId, key, today, continuity.ready]);
+  }, [date, term, refresh, tenantId, key, today, continuity.ready, readAgenda]);
 
   function updateVisit(updated: GroomingVisit) {
     setResult((current) => ({ ...current, appointments: current.appointments.map((item) => item.id === updated.id ? updated : item) }));
