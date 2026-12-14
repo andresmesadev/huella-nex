@@ -12,6 +12,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         <ProductBrand size="lg" subtitle={PRODUCT_DESCRIPTOR} />
       </Link>
       <LoginForm socialError={Boolean(error && error !== "CredentialsSignin")} />
+      <Link href="/soporte" className="inline-flex min-h-11 items-center text-sm font-medium text-primary underline underline-offset-4">Soporte y salida de datos</Link>
       <LegalLinks />
     </main>
   );

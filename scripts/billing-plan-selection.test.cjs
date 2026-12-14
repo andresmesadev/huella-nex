@@ -107,6 +107,7 @@ function billingViewFixture({ existing = false, status = 200, billingStatus = {}
     require: name => {
       if (name === 'react/jsx-runtime') return { jsx: node, jsxs: node };
       if (name === 'react') return { useState: initial => [initial, value => states.push(value)] };
+      if (name === 'next/link') return { default: 'a' };
       if (name === '@/lib/billing-plan-request') return requestModule.exports;
       if (name === '@/lib/product-brand') return { PRODUCT_SUPPORT_EMAIL: 'support@example.invalid' };
       if (name === '@/lib/plan-catalog') return planCatalog;
@@ -217,9 +218,28 @@ test('plans differ only by AI credits and a subscription does not pretend to act
   // Decisión del responsable (23/11/2026): la diferencia entre planes son los créditos del agente de IA.
   assert.match(offer,/1.000 créditos de IA al mes/);
   assert.match(offer,/3.000 créditos de IA al mes/);
-  assert.match(offer,/un cambio de plan no la activa por sí solo/);
+  assert.match(offer,/Cambiar de plan no activa la IA/);
+  for (const id of ['free', 'basic', 'pro']) {
+    const { plan } = f.card(id).props;
+    assert.ok(plan.pending.some(item => item.includes('créditos de IA')));
+    assert.ok(plan.features.every(item => !item.includes('créditos de IA')));
+  }
+  assert.match(offer,/Inventario al habilitar el módulo Pet shop/);
   assert.doesNotMatch(offer,/créditos? ilimitad|IA ilimitad/i);
   assert.equal(f.calls.length,0);
+});
+
+test('billing keeps the assisted data handover accessible on a suspended establishment', () => {
+  const f = billingViewFixture({ billingStatus: { active: false, subscriptionStatus: 'canceled' } });
+  function hasSupportLink(element) {
+    if (Array.isArray(element)) return element.some(hasSupportLink);
+    if (!element || typeof element !== 'object') return false;
+    return (element.type === 'a' && element.props?.href === '/soporte') || hasSupportLink(element.props?.children);
+  }
+  assert.ok(hasSupportLink(f.tree));
+  assert.match(textOf(f.tree), /se suspende el acceso operativo de inmediato/);
+  assert.match(textOf(f.tree), /solicitar una copia de los datos de tu establecimiento por el canal de soporte/);
+  assert.equal(f.calls.length, 0);
 });
 
 test('the actual quota link preserves the selected establishment and is absent while suspended', () => {

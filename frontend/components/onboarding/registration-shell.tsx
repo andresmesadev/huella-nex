@@ -16,9 +16,9 @@ export function RegistrationShell({ children }: { children: React.ReactNode }) {
         <aside className={styles.intro} aria-label="Empieza con Huella Nex">
           <Link href="/" className={styles.backLink}><ArrowLeft size={16} aria-hidden="true" /> Volver al inicio</Link>
           <h1>Tu negocio en Huella Nex</h1>
-          <p className={styles.introText}>Organiza clientes, mascotas y cobros en un solo lugar.</p>
+          <p className={styles.introText}>Configura citas, clientes, ventas y caja según las actividades de tu negocio.</p>
           <div className={styles.benefits}>
-            <div><CalendarDays size={21} aria-hidden="true" /><p><strong>Tu agenda, en orden</strong><span>Empieza con tus servicios y primeras citas.</span></p></div>
+            <div><CalendarDays size={21} aria-hidden="true" /><p><strong>Tu jornada, en orden</strong><span>Configura tus servicios o productos y registra tus cobros.</span></p></div>
             <div><PawPrint size={21} aria-hidden="true" /><p><strong>Clientes y mascotas</strong><span>Consulta los datos y el historial de cada visita.</span></p></div>
             <div><UsersRound size={21} aria-hidden="true" /><p><strong>Un espacio para tu equipo</strong><span>Invita a cada persona con el acceso que necesita.</span></p></div>
           </div>
@@ -26,7 +26,7 @@ export function RegistrationShell({ children }: { children: React.ReactNode }) {
         </aside>
         <section className={styles.workspace} aria-label="Registro de cuenta">{children}</section>
       </main>
-      <footer className={styles.footer}>Huella Nex · Para quienes cuidan mascotas.</footer>
+      <footer className={styles.footer}><Link href="/soporte" className="inline-flex min-h-11 items-center underline underline-offset-4">Soporte y salida de datos</Link></footer>
     </div>
   );
 }

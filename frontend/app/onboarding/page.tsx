@@ -10,7 +10,7 @@ import { ArrowLeft, ArrowRight, Check, Eye, EyeOff, HeartPulse, Scissors, Shoppi
 import { RegistrationShell } from "@/components/onboarding/registration-shell";
 import { LegalLinks } from "@/components/brand/legal-links";
 import styles from "@/components/onboarding/registration.module.css";
-import { PLANS, getPlan, planDetailsHref, type PlanId } from "@/lib/plan-catalog";
+import { PLANS, PLAN_ACTIVATION_NOTE, PLAN_PRICE_NOTE, PLAN_SCOPE_NOTE, getPlan, planDetailsHref, type PlanId } from "@/lib/plan-catalog";
 import { onboardingProvisioning, onboardingNotice, onboardingSupportHref, type OnboardingProvisioning } from "@/lib/onboarding-result";
 
 const ACTIVITIES = [
@@ -19,12 +19,6 @@ const ACTIVITIES = [
   { id: "retail", label: "Pet shop", icon: ShoppingBag },
 ];
 const STEPS = ["Tu cuenta", "Tu negocio", "Plan", "Revisión"];
-const PLAN_DESCRIPTIONS: Record<PlanId, string> = {
-  free: "Conoce el sistema y configura tu negocio sin contratar.",
-  basic: "Agenda, clientes y caja según las actividades que elegiste.",
-  pro: "Funciones operativas del Básico. El cupo de IA está por confirmar.",
-  custom: "Adaptamos el sistema a la forma de trabajar de tu negocio.",
-};
 type FormState = { name: string; slug: string; ownerName: string; email: string; password: string; activeModules: string[] };
 type Availability = { slug: string; status: "checking" | "available" | "taken" | "error" };
 
@@ -223,7 +217,7 @@ export default function OnboardingPage() {
                 setError(null); setErrorField(null); setForm(current => ({ ...current, activeModules: event.target.checked ? [...current.activeModules, id] : current.activeModules.filter(item => item !== id) }));
               }} /><Icon size={23} aria-hidden="true" />{label}
             </label>)}</div>
-            <p id="activities-hint" className={styles.hint} style={{ marginTop: 9 }}>Elige al menos una actividad. Puedes seleccionar varias y ajustarlas después en Configuración.</p>
+            <p id="activities-hint" className={styles.hint} style={{ marginTop: 9 }}>Si tienes un centro o una clínica veterinaria, elige Veterinaria. Activa Pet shop si necesitas inventario. Puedes combinar actividades y ajustarlas después en Configuración.</p>
           </fieldset>
           {validName && <div className={styles.customize}>
             {showSlugEditor ? (
@@ -289,11 +283,13 @@ export default function OnboardingPage() {
                   <input type="radio" name="plan" value={plan.id} checked={planId === plan.id} onChange={() => setPlanId(plan.id)} />
                   <strong>{plan.name}</strong>
                   <span className={styles.planPrice}>{plan.price}{(plan.id === "basic" || plan.id === "pro") && " COP/mes"}</span>
-                  <span className={styles.planDescription}>{PLAN_DESCRIPTIONS[plan.id]}</span>
+                  <span className={styles.planDescription}>{plan.description}</span>
+                  {plan.pending?.map(item => <span key={item} className={styles.planDescription}>{item} al habilitar la IA.</span>)}
                 </label>
               ))}
             </div>
-            <p id="plan-hint" className={styles.hint}>Los precios son de referencia. Si eliges un plan de pago, podrás revisar el importe y confirmar la contratación en Facturación.</p>
+            <p id="plan-hint" className={styles.hint}>{PLAN_PRICE_NOTE} El plan que elijas indica tu interés. Revisa el importe final y confirma la contratación en Facturación.</p>
+            <p className={styles.hint}>{PLAN_SCOPE_NOTE} {PLAN_ACTIVATION_NOTE}</p>
           </fieldset>
         )}
         {step === 4 && selectedPlan && <>

@@ -73,9 +73,10 @@
 .module h3{font-size:16px;font-weight:650;margin:5px 0 10px;letter-spacing:-.02em}
 .module p{font-size:13px;line-height:1.8;color:var(--muted);margin:0}
 .sectors{background:#f5f8f7}
-.sectorGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.sectorGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
 .sector{padding:30px;border-radius:12px}
 .vet{background:#e4f0eb;color:#205c4f}
+.clinic{background:#e9edf5;color:#344f70}
 .grooming{background:#f9ebda;color:#725029}
 .retail{background:#e6eef5;color:#365b72}
 .sector h3{font-size:22px;font-weight:650;line-height:1.25;letter-spacing:-.035em;margin:23px 0 14px;max-width:270px;min-height:55px}
@@ -91,6 +92,56 @@
 .steps h3{font-size:16px;margin:20px 0 12px;font-weight:650}
 .steps p{font-size:13px;line-height:1.8;color:var(--muted);margin:0}
 .faq{border-top:1px solid var(--line)}
+.plans {
+  padding-block: clamp(60px, 7vw, 96px);
+}
+.planGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  padding: 0;
+  margin: 0;
+}
+.plan {
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 20px;
+}
+.plan h3 {
+  margin: 0 0 10px;
+  font-size: 16px;
+  font-weight: 650;
+}
+.plan p, .planNotes p {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.7;
+}
+.plan .planPrice {
+  color: var(--ink);
+  font-size: 23px;
+  font-weight: 650;
+}
+.planPrice span {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.planNotes {
+  max-width: 760px;
+  margin-top: 20px;
+}
+@media (max-width: 1150px) {
+  .sectorGrid, .planGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .planGrid {
+    grid-template-columns: 1fr;
+  }
+}
 .faqInner{display:grid;grid-template-columns:.8fr 1.2fr;gap:100px}
 .faqIntro{font-size:14px;line-height:1.8;color:var(--muted);margin:22px 0;max-width:320px}
 .emailLink{display:inline-flex;align-items:center;gap:9px;color:var(--green);font-size:14px;font-weight:600;text-underline-offset:5px}

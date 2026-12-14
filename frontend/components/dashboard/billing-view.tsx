@@ -3,18 +3,19 @@
 import { useActionConfirmation } from "@/components/dashboard/action-confirmation";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { type BillingStatus } from "@/app/dashboard/billing/page";
 import { billingPlanRequest } from "@/lib/billing-plan-request";
 import { PRODUCT_SUPPORT_EMAIL } from "@/lib/product-brand";
+import { PLANS, PLAN_ACTIVATION_NOTE, PLAN_COMPARISON, PLAN_PRICE_NOTE, PLAN_SCOPE_NOTE, type Plan, type PlanId } from "@/lib/plan-catalog";
 
 function supportMailto(subject: string) {
   return `mailto:${PRODUCT_SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}`;
 }
 
-import { PLANS, type Plan, type PlanId } from "@/lib/plan-catalog";
 
 // ── Status helpers ────────────────────────────────────────────
 
@@ -92,7 +93,7 @@ function PlanCard({
         {plan.pending?.map((p) => (
           <li key={p} className="flex items-start gap-2 text-sm text-muted-foreground">
             <span aria-hidden="true" className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-current text-[10px] font-bold">?</span>
-            <span><span className="sr-only">Pendiente: </span>{p}</span>
+            <span>{p} al habilitar la IA.</span>
           </li>
         ))}
       </ul>
@@ -251,7 +252,8 @@ export function BillingView({ status }: { status: BillingStatus | null }) {
       {/* Planes */}
       <div>
         <h2 className="text-base font-semibold mb-4">Opciones de plan</h2>
-        <p className="mb-5 text-sm text-muted-foreground">Básico y Pro incluyen las mismas funciones operativas y se diferencian por los créditos mensuales del agente de IA.</p>
+        <p className="mb-2 text-sm text-muted-foreground">{PLAN_COMPARISON}</p>
+        <p className="mb-5 text-sm text-muted-foreground">{PLAN_PRICE_NOTE} Revisa el importe final en Stripe antes de pagar.</p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {PLANS.map((plan) => (
             <PlanCard
@@ -269,11 +271,17 @@ export function BillingView({ status }: { status: BillingStatus | null }) {
 
       <section aria-labelledby="plan-scope" className="space-y-3 rounded-xl border bg-muted/30 p-5 text-sm text-muted-foreground">
         <h2 id="plan-scope" className="font-semibold text-foreground">Alcance de los planes</h2>
-        <p>Cada suscripción corresponde a un establecimiento. Las funciones disponibles dependen de sus módulos y de los permisos de cada integrante; la historia clínica requiere el módulo Veterinaria.</p>
+        <p>{PLAN_SCOPE_NOTE} La historia clínica requiere el módulo Veterinaria.</p>
         <p>Los comprobantes son registros operativos. La facturación electrónica no forma parte de estos comprobantes.</p>
         <p>WhatsApp es opcional: cada negocio conecta su cuenta y número propios, paga sus cargos directamente a Meta y requiere la habilitación de la conexión.</p>
-        <p>Los créditos de IA del plan se aplican cuando el equipo de Huella Nex habilita la IA de tu negocio; un cambio de plan no la activa por sí solo.</p>
+        <p>{PLAN_ACTIVATION_NOTE}</p>
         {status?.active && <a className="inline-block font-medium text-primary underline underline-offset-4" href={`/dashboard/settings/integrations?tenant=${encodeURIComponent(status.id)}`}>Consultar conexión y cupo asignado</a>}
+      </section>
+
+      <section aria-labelledby="billing-support" className="space-y-2 rounded-xl border p-5 text-sm text-muted-foreground">
+        <h2 id="billing-support" className="font-semibold text-foreground">Soporte y salida de datos</h2>
+        <p>Al cancelar se suspende el acceso operativo de inmediato. Puedes solicitar una copia de los datos de tu establecimiento por el canal de soporte, incluso después del cierre.</p>
+        <Link href="/soporte" className="inline-flex items-center font-medium text-primary underline underline-offset-4">Soporte y salida de datos</Link>
       </section>
 
       {error && (
@@ -283,8 +291,7 @@ export function BillingView({ status }: { status: BillingStatus | null }) {
       )}
 
       <p className="text-xs text-muted-foreground">
-        Precios de referencia en COP, pendientes de confirmación comercial. El plan Personalizado se cotiza según el alcance acordado. Los pagos de los planes habilitados se procesan por Stripe.
-        {" Revisa el importe y las condiciones mostradas por Stripe antes de confirmar el pago."}
+        El plan Personalizado se cotiza según el alcance acordado. Los pagos de los planes habilitados se procesan por Stripe.
         {hasExistingSubscription && status?.subscriptionStatus !== "canceled"
           ? " Puedes cancelar tu suscripción en cualquier momento desde el botón de arriba."
           : ""}
