@@ -47,6 +47,7 @@ export type TodayAppointment = {
   serviceId?: string | null;
   serviceCategory?: string | null;
   staffId?: string | null;
+  capacityMinutes?: number | null;
   hasMedicalRecord?: boolean;
   // Operational fields
   serviceName: string | null;

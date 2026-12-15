@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fields = value => value.split(' ');
 const INCLUDED = {
-  Tenant: 'id name slug phone email plan active createdAt updatedAt subscriptionStatus planExpiresAt contactPhone description address logoUrl businessHours activeModules commissionSplitRate termsAcceptedAt termsVersion',
+  Tenant: 'id name slug phone email plan active createdAt updatedAt subscriptionStatus planExpiresAt contactPhone description address logoUrl businessHours agendaCapacity activeModules commissionSplitRate termsAcceptedAt termsVersion',
   Staff: 'id tenantId name role accessPermissions serviceScope phone email active availability generatesCommission contractType commissionRate createdAt updatedAt',
   StaffAvailability: 'id staffId type weekday startTime endTime startAt endAt reason voidedAt voidReason voidedBy replacesId createdAt',
   StaffCapability: 'id staffId serviceId active createdAt',
@@ -21,7 +21,7 @@ const INCLUDED = {
   Message: 'id conversationId role content origin senderKind senderActorId senderName senderRole externalId createdAt',
   Channel: 'id tenantId type active createdAt',
   KnowledgeChunk: 'id tenantId source content createdAt',
-  Appointment: 'id userId tenantId petId petName petType serviceType availabilityBucket serviceId staffId finalPrice priceActorId priceActorName priceActorRole startedAt endedAt date status googleEventId address groomingBreed groomingSize groomingNotes groomingNotesVersion groomingNotesUpdatedAt groomingDeliveredAt transportMode transportPrice transportPriceSource transportZoneId transportZoneName transportAddress transportNeighborhood transportScope transportSharedWithId reminderSent followUpSent createdAt',
+  Appointment: 'id userId tenantId petId petName petType serviceType availabilityBucket capacityMinutes serviceId staffId finalPrice priceActorId priceActorName priceActorRole startedAt endedAt date status googleEventId address groomingBreed groomingSize groomingNotes groomingNotesVersion groomingNotesUpdatedAt groomingDeliveredAt transportMode transportPrice transportPriceSource transportZoneId transportZoneName transportAddress transportNeighborhood transportScope transportSharedWithId reminderSent followUpSent createdAt',
   AppointmentRemoval: 'id appointmentId tenantId actorId actorName actorRole reason previousStatus snapshot removedAt',
   GroomingTransportZone: 'id tenantId name roundTripPrice pickupPrice deliveryPrice active createdAt updatedAt',
   AgendaException: 'id tenantId scope mode startDate endDate open close reason createdAt updatedAt',
@@ -107,6 +107,13 @@ function validateReferences(records) {
   const ids = Object.fromEntries(Object.entries(records).map(([name, rows]) => [name, new Set(rows.map(row => row.id))]));
   for (const [name, rows] of Object.entries(records)) {
     for (const row of rows) {
+      if (name === 'Tenant' && row.agendaCapacity != null) {
+        for (const area of Object.values(row.agendaCapacity)) {
+          for (const staffId of Object.keys(area.staffLimits)) {
+            if (!ids.Staff?.has(staffId)) fail('HANDOVER_FOREIGN_OR_MISSING_REFERENCE');
+          }
+        }
+      }
       for (const [field, target] of Object.entries(REFERENCES)) {
         if (row[field] == null || !ids[target]) continue;
         // This audit record deliberately survives deletion of the reservation.

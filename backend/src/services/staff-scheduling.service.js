@@ -33,15 +33,31 @@ async function assignmentReason(db, { staffId, tenantId, date, service, serviceT
   if (!compatibleRole(staff, category)) return 'El profesional no pertenece al área de este servicio.';
   const capabilities = staff.capabilities ?? [];
   if (!canProvideService(staff, capabilities, service?.id)) return 'El profesional no tiene habilitado este servicio.';
+  const { toDateKey, getDecimalHourInTimezone } = require('../lib/timezone');
+  const { readSettings, prepareCapacity } = require('./agenda-capacity.service');
+  const bucket = serviceModule({ service, serviceType }) === 'grooming' ? 'grooming' : 'vet';
+  const settings = await readSettings(db, tenantId, bucket);
+  const capacity = await prepareCapacity(db, {
+    tenantId, bucket, dateKey: toDateKey(date), serviceId: service?.id, staffId, excludeAppointmentId: appointmentId,
+  }, settings);
+  if (capacity) return capacity.allows(getDecimalHourInTimezone(date)) ? null : 'No hay capacidad disponible para esta asignación.';
   const start = new Date(date), end = new Date(start.getTime() + durationMs(service, serviceType));
   const reason = staffWindowReason(staff, staff.availabilities, start, end);
   if (reason) return reason;
+  // Only comparisons with a managed area require the full interval on both sides.
+  const { interval } = require('../contexts/agenda/domain/capacity');
+  const fullEnd = settings?.agendaCapacity?.[bucket === 'vet' ? 'grooming' : 'vet']
+    ? interval({ date: start, service }, 60).end : end.getTime();
   const others = await db.appointment.findMany({
     where: { staffId, tenantId, ...(appointmentId ? { id: { not: appointmentId } } : {}),
-      status: { in: ['pending', 'confirmed', 'arrived', 'in_progress'] }, date: { lt: end } },
-    select: { date: true, serviceType: true, service: { select: { duration: true, category: { select: { name: true } } } } },
+      status: { in: ['pending', 'confirmed', 'arrived', 'in_progress'] }, date: { lt: new Date(Math.max(fullEnd, +end)) } },
+    select: { date: true, serviceType: true, availabilityBucket: true, capacityMinutes: true, service: { select: { duration: true, category: { select: { name: true } } } } },
   });
-  if (others.some(other => new Date(other.date).getTime() + durationMs(other.service, other.serviceType) > start.getTime())) return 'El profesional ya tiene una atención en ese horario.';
+  if (others.some(other => {
+    const policy = settings?.agendaCapacity?.[other.availabilityBucket];
+    if (policy) return +other.date < fullEnd && interval(other, policy.defaultMinutes).end > +start;
+    return +new Date(other.date) < +end && +new Date(other.date) + durationMs(other.service, other.serviceType) > +start;
+  })) return 'El profesional ya tiene una atención en ese horario.';
   return null;
 }
 async function assertStaffAssignment(db, args) {

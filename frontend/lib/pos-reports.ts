@@ -2,7 +2,12 @@ export type ReportPeriod = "week" | "month" | "year" | "custom";
 export type ReportComparison = "full" | "equivalent";
 export type MetricPoint = { value: number; prev: number; delta: number; pct: number | null };
 export type ReportMetadata = { period: ReportPeriod; offset: number; comparison: ReportComparison; comparisonClamped: boolean; rangeStart: string; rangeEnd: string; previousRangeStart: string; previousRangeEnd: string; asOf: string; partial: boolean; year: number };
-export type ReportSummary = ReportMetadata & { establishment: { id: string; name: string }; revenue: MetricPoint; expenses: MetricPoint; difference: MetricPoint; professionalShare: MetricPoint; afterProfessionalShare: MetricPoint; professionals: { staffId: string | null; name: string; amount: number; count: number }[]; appointments: MetricPoint; newClients: MetricPoint; petsAttended: MetricPoint; transactionCount: number };
+export type Merchandise = {
+  sales: number; units: number; missingUnits: number;
+  cost: number | null; grossMargin: number | null; operatingResult: number | null;
+  reason: "complete" | "missing_cost" | "unclassified" | "possible_duplicate" | "no_sales";
+};
+export type ReportSummary = ReportMetadata & { establishment: { id: string; name: string }; revenue: MetricPoint; expenses: MetricPoint; difference: MetricPoint; professionalShare: MetricPoint; afterProfessionalShare: MetricPoint; professionals: { staffId: string | null; name: string; amount: number; count: number }[]; appointments: MetricPoint; newClients: MetricPoint; petsAttended: MetricPoint; transactionCount: number; merchandise?: Merchandise };
 export type ServiceReport = { name: string; count: number };
 export type RevenueMonth = { month: number; revenue: number; year: number };
 export type ActivityMonth = { label: string; newClients: number; returningVisits: number };
@@ -16,8 +21,8 @@ const object = (value: unknown): Record<string, unknown> => {
   return value as Record<string, unknown>;
 };
 const number = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
-const count = (value: unknown) => number(value) && Number.isSafeInteger(value) && value >= 0;
-const amount = (value: unknown) => number(value) && value >= 0;
+const count = (value: unknown): value is number => number(value) && Number.isSafeInteger(value) && value >= 0;
+const amount = (value: unknown): value is number => number(value) && value >= 0;
 const date = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value));
 const fail = () => { throw new Error("Respuesta incompleta"); };
 function metadata(value: unknown): ReportMetadata {
@@ -33,11 +38,53 @@ function metric(value: unknown, signed = false): MetricPoint {
   if (!(signed ? number(row.value) && number(row.prev) : amount(row.value) && amount(row.prev)) || !number(row.delta) || !(row.pct === null || number(row.pct))) fail();
   return row as MetricPoint;
 }
+function validateMerchandise(value: unknown, balance: number) {
+  const { sales, units, missingUnits, cost, grossMargin, operatingResult, reason } = object(value);
+  if (!amount(sales) || !count(units) || !count(missingUnits) || missingUnits > units) return fail();
+  if (reason === "no_sales") {
+    if (units || sales || missingUnits || (cost !== null && cost !== 0) || (grossMargin !== null && grossMargin !== 0) || operatingResult !== null) fail();
+    return;
+  }
+  if (reason === "missing_cost") {
+    if (!missingUnits || cost !== null || grossMargin !== null || operatingResult !== null) fail();
+    return;
+  }
+  if (reason !== "complete" && reason !== "unclassified" && reason !== "possible_duplicate") return fail();
+  const cents = (n: number) => Math.round(n * 100);
+  if (missingUnits || !amount(cost) || !number(grossMargin) || cents(sales) - cents(cost) !== cents(grossMargin)) return fail();
+  if (reason === "complete") {
+    if (!units || !number(operatingResult) || cents(balance) - cents(cost) !== cents(operatingResult)) fail();
+  } else if (operatingResult !== null) fail();
+}
+
+export function merchandiseRows(data: Merchandise) {
+  return [
+    ["Ventas de productos", data.sales],
+    ["Costo de mercancía vendida", data.cost],
+    ["Margen bruto de productos", data.grossMargin],
+    ["Resultado operativo estimado", data.operatingResult],
+  ] as const;
+}
+export const merchandiseExplanation = "El margen bruto descuenta de las ventas de productos el costo de las unidades vendidas. El resultado operativo parte del saldo de todos los cobros tras gastos y comisiones, y resta ese costo. Excluye insumos y nómina sin registrar. El cierre de caja se conserva.";
+export function merchandiseNotice(data: Merchandise) {
+  switch (data.reason) {
+    case "missing_cost":
+      return `Falta verificar el costo de ${data.missingUnits} ${data.missingUnits === 1 ? "unidad" : "unidades"}. Revisa los productos manuales y los lotes con entradas a distintos costos. Al recibir mercancía, registra el costo por unidad en Inventario → Entrada.`;
+    case "possible_duplicate":
+      return "Hay gastos de compras para venta o de insumos y productos. Se omite el resultado operativo para evitar descontar dos veces la misma mercancía.";
+    case "unclassified":
+      return "Hay cobros sin detalle o clasificación. El margen solo cubre los productos identificados. Revisa el historial antes de estimar el resultado operativo.";
+    default:
+      return "";
+  }
+}
 export function parseReportSummary(value: unknown): ReportSummary {
   const row = object(value); const meta = metadata(row);
   for (const key of ["revenue", "expenses", "appointments", "newClients", "petsAttended"]) metric(row[key]);
   metric(row.difference, true);
-  metric(row.professionalShare); metric(row.afterProfessionalShare, true);
+  metric(row.professionalShare);
+  const balance = metric(row.afterProfessionalShare, true);
+  if (row.merchandise !== undefined) validateMerchandise(row.merchandise, balance.value);
   if (!Array.isArray(row.professionals) || !row.professionals.every(value => { const entry = object(value); return (entry.staffId === null || typeof entry.staffId === 'string') && typeof entry.name === 'string' && amount(entry.amount) && count(entry.count); })) fail();
   if (!count(row.transactionCount)) fail();
   const establishment = object(row.establishment);
@@ -91,6 +138,10 @@ export function reportDateKey(value: string) {
 }
 export function reportsAgree(summary?: ReportSummary, breakdown?: ReportBreakdown) {
   if (!summary || !breakdown) return false;
+  if (summary.merchandise) {
+    const products = breakdown.byKind.find(row => row.kind === "product");
+    if (!products || products.quantity !== summary.merchandise.units || Math.round(products.total * 100) !== Math.round(summary.merchandise.sales * 100)) return false;
+  }
   const keys = ["period", "offset", "comparison", "rangeStart", "rangeEnd", "previousRangeStart", "previousRangeEnd"] as const;
   return keys.every(key => summary[key] === breakdown[key]) && Math.round(summary.revenue.value * 100) === Math.round(breakdown.total * 100) && summary.transactionCount === breakdown.count;
 }

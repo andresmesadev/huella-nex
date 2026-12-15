@@ -59,6 +59,7 @@ function NewAppointmentContent({
   const access = useDashboardAccess();
   const [services, setServices] = useState<Service[]>([]);
   const [serviceId, setServiceId] = useState("");
+  const [capacityServiceId, setCapacityServiceId] = useState<string | null>(null);
   const [staffId, setStaffId] = useState("");
   const [professionals, setProfessionals] = useState<{ id: string; name: string; role: string; active: boolean }[]>([]);
   const [staffError, setStaffError] = useState("");
@@ -71,7 +72,8 @@ function NewAppointmentContent({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const groomers = professionals.filter(item => item.active && item.role === 'groomer');
-  const singleGroomer = services.find(item => item.id === serviceId)?.category === 'grooming' && groomers.length === 1 && !staffError ? groomers[0] : null;
+  const capacityEnabled = capacityServiceId === serviceId;
+  const singleGroomer = !capacityEnabled && services.find(item => item.id === serviceId)?.category === 'grooming' && groomers.length === 1 && !staffError ? groomers[0] : null;
   const effectiveStaffId = staffId || singleGroomer?.id || '';
   const slotKey = `${tenant ?? ""}:${serviceId}:${effectiveStaffId}:${dateKey}:${slotVersion}`;
   const currentSlots = slotResult?.key === slotKey ? slotResult : null;
@@ -90,7 +92,7 @@ function NewAppointmentContent({
   useEffect(() => {
     const controller = new AbortController();
     void fetch(proxyUrl(`/api/dashboard/staff${tenantQuery(tenant)}`), { cache: "no-store", signal: controller.signal }).then(async res => {
-      if (!res.ok) throw new Error("No se pudo cargar el equipo. Puedes reservar sin asignar y revisarlo después.");
+      if (!res.ok) throw new Error("No se pudo cargar el equipo. Consulta los horarios disponibles sin elegir profesional.");
       return res.json();
     }).then(rows => { if (!controller.signal.aborted) { setProfessionals(rows); setStaffError(""); } }).catch(cause => { if (!controller.signal.aborted) setStaffError(cause instanceof Error ? cause.message : "No se pudo cargar el equipo."); });
     return () => controller.abort();
@@ -179,13 +181,15 @@ function NewAppointmentContent({
       cache: "no-store", signal: controller.signal,
     })
       .then(async (res) => {
-        const payload = await res.json().catch(() => ({})) as { slots?: number[]; error?: string };
+        const payload = await res.json().catch(() => ({})) as { slots?: number[]; capacityEnabled?: boolean; error?: string };
         if (!res.ok) throw new Error(payload.error ?? "No se pudieron consultar los horarios");
         return payload;
       })
       .then((payload) => {
         if (!controller.signal.aborted) {
           const slots = Array.isArray(payload.slots) ? payload.slots : [];
+          // Con capacidad activa el servidor asigna al profesional al confirmar.
+          setCapacityServiceId(payload.capacityEnabled ? serviceId : null);
           setSlotResult({ key: slotKey, slots, error: null });
           setHour(current => current && !slots.includes(Number(current)) ? "" : current);
         }
@@ -339,10 +343,12 @@ function NewAppointmentContent({
             {singleGroomer ? <div className="min-w-0 rounded-lg bg-accent/50 p-3 text-sm [overflow-wrap:anywhere]"><p className="font-semibold">Peluquero responsable: {singleGroomer.name}</p><p className="mt-1 text-xs text-muted-foreground">Asignación automática. Se muestran sus horarios disponibles.</p></div> : <div className="min-w-0 space-y-1.5">
               <label htmlFor="appointment-professional" className="text-sm font-semibold">Profesional <span className="font-normal text-muted-foreground">(opcional)</span></label>
               <select id="appointment-professional" value={staffId} className={fieldClass} disabled={!serviceId} onChange={event => { setStaffId(event.target.value); setHour(""); }}>
-                <option value="">Sin asignar · revisar después</option>
-                {professionals.filter(s => s.active && [services.find(service => service.id === serviceId)?.category === "grooming" ? "groomer" : "vet", "admin"].includes(s.role)).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                <option value="">{capacityEnabled ? "Asignar automáticamente" : "Sin asignar · revisar después"}</option>
+                {professionals.filter(s => s.active && [grooming ? "groomer" : "vet", "admin"].includes(s.role)).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
-              <p className="text-xs text-muted-foreground">Los horarios se ajustan al profesional elegido.</p>
+              <p className="text-xs text-muted-foreground">{capacityEnabled && !staffId
+                ? "Al reservar se asignará un profesional habilitado con tiempo para toda la atención."
+                : "Los horarios se ajustan al profesional elegido."}</p>
               {staffError && <p className="text-xs text-warning">{staffError}</p>}
             </div>}
             </div>

@@ -1,7 +1,7 @@
 // Keep the Node.js streaming reader and its S3 dependency out of the report bundle.
 import ExcelJS from "exceljs/dist/exceljs.min.js";
 import { PRODUCT_NAME } from "./product-brand";
-import { KIND_LABELS, METHOD_LABELS, reportComparisonText, reportDateKey, reportRange, reportsAgree, type ReportSummary, type ReportBreakdown } from "./pos-reports";
+import { KIND_LABELS, METHOD_LABELS, merchandiseExplanation, merchandiseNotice, merchandiseRows, reportComparisonText, reportDateKey, reportRange, reportsAgree, type ReportSummary, type ReportBreakdown } from "./pos-reports";
 
 export async function createReportWorkbook(summary: ReportSummary, breakdown: ReportBreakdown) {
   if (!reportsAgree(summary, breakdown)) throw new Error("Actualiza el resumen y el desglose antes de exportar.");
@@ -27,6 +27,23 @@ export async function createReportWorkbook(summary: ReportSummary, breakdown: Re
   overview.addRow([]);
   overview.addRow(["Lectura", "Movimientos activos. La diferencia no equivale a utilidad ni efectivo físico."]);
   overview.addRow(['Profesionales', 'Reserva generada; no confirma entregas ni concilia gastos manuales. La base de efectivo no suma ingresos.']);
+  const merchandise = summary.merchandise;
+  if (merchandise && merchandise.reason !== "no_sales") {
+    overview.addRow([]);
+    overview.addRow(["Mercancía y resultado operativo", "Período seleccionado"]).font = { bold: true };
+    overview.addRow(["Unidades identificadas", merchandise.units]);
+    overview.addRow(["Unidades sin costo verificable", merchandise.missingUnits]);
+    for (const [label, value] of merchandiseRows(merchandise)) {
+      const row = overview.addRow([label, value ?? "Sin calcular"]);
+      if (value !== null) row.getCell(2).numFmt = '"$" #,##0.00;[Red]-"$" #,##0.00';
+    }
+    const notice = merchandiseNotice(merchandise);
+    for (const note of [notice, merchandiseExplanation].filter(Boolean)) {
+      const row = overview.addRow([note]);
+      overview.mergeCells(row.number, 1, row.number, 4);
+      row.height = 60;
+    }
+  }
   const professionals = book.addWorksheet('Profesionales');
   professionals.columns = [{ width: 40 }, { width: 18 }, { width: 24 }];
   professionals.addRow(['Profesional', 'Servicios', 'Parte generada (COP)']);

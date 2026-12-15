@@ -17,6 +17,8 @@ const {
   getDecimalHourInTimezone,
   dayBoundsInTimezone,
   zonedDateTimeToUtc,
+  isMinutePrecisionHour,
+  dateKeyFromParts,
 } = require("../lib/timezone");
 const {
   isBusinessDay,
@@ -28,6 +30,7 @@ const {
 const { getBusinessHours } = require("./business-config.service");
 const { getAgendaExceptionForDate } = require("./agenda-exception.service");
 const { reservationSlotMinutes } = require("../lib/reservation-slot");
+const { prepareCapacity, getCapacityPolicy } = require("./agenda-capacity.service");
 
 const MAX_GROOMING_SEARCH_DAYS = 30;
 const MAX_VET_SUGGESTIONS = 3;
@@ -152,6 +155,37 @@ const getBookedHoursForDate = async (dateKey, serviceType, tenantId, excludeAppo
   return hours;
 };
 
+// ADR 036. Una sola lectura de la ocupación por día. null mantiene A6.
+// Una lista vacía es vinculante, incluso si quedan turnos de recepción libres.
+async function capacityStarts({
+  tenantId, dateKey, serviceType, serviceId, staffId, excludeAppointmentId,
+  businessHours, exception, referenceDate, manual = false,
+}) {
+  if (!tenantId) return null;
+  const capacity = await prepareCapacity(prisma, {
+    tenantId, dateKey, bucket: serviceType, serviceId, staffId, excludeAppointmentId,
+  });
+  if (capacity === null) return null;
+  if (!isBusinessDay(dateKey, businessHours, serviceType, exception)) return [];
+  if (manual && dateKey < toDateKey(referenceDate ?? new Date())) return [];
+
+  const { startHour, endHourExclusive } = resolveHourWindow(serviceType, dateKey, businessHours, exception);
+  if (startHour === null || endHourExclusive === null) return [];
+  const grooming = serviceType === SERVICE_TYPES.GROOMING;
+  const step = grooming ? reservationSlotMinutes(serviceType) : 30;
+  const slots = [];
+  for (let m = Math.round(startHour * 60); m < Math.round(endHourExclusive * 60); m += step) {
+    const hour = m / 60;
+    if (!manual && isPastSlot(dateKey, hour, referenceDate)) continue;
+    if (!capacity.allows(hour)) continue;
+    slots.push(hour);
+    // La consecutividad se mide entre inicios reservables, sin exigir citas
+    // intermedias durante una atención larga o una ausencia.
+    if (grooming && !manual) break;
+  }
+  return slots;
+}
+
 /**
  * Núcleo de `isSlotAvailable`, recibiendo la configuración del establecimiento
  * ya resuelta — evita volver a consultarla en llamadas repetidas dentro de un
@@ -226,7 +260,7 @@ const isSlotAvailableWithConfig = async ({ dateKey, hour, serviceType, businessH
  * Verifica slot libre en DB para fecha/hora/tipo.
  * @param {{ dateKey: string, hour: number, serviceType: string, tenantId?: string }} params
  */
-const isSlotAvailable = async ({ dateKey, hour, serviceType, tenantId, referenceDate, excludeAppointmentId, manual = false }) => {
+const isSlotAvailable = async ({ dateKey, hour, serviceType, tenantId, referenceDate, excludeAppointmentId, manual = false, serviceId, staffId }) => {
   let businessHours = null;
   let exception = null;
   try {
@@ -236,16 +270,24 @@ const isSlotAvailable = async ({ dateKey, hour, serviceType, tenantId, reference
     return false;
   }
   try {
-    exception = await getAgendaExceptionForDate(tenantId, toDateKey(dateKey), normalizeServiceType(serviceType));
+    const key = toDateKey(dateKey);
+    const type = normalizeServiceType(serviceType);
+    if (!key) return false;
+    exception = await getAgendaExceptionForDate(tenantId, key, type);
+    const slots = await capacityStarts({
+      tenantId, dateKey: key, serviceType: type, serviceId, staffId, excludeAppointmentId,
+      businessHours, exception, referenceDate, manual,
+    });
+    if (slots !== null) return isMinutePrecisionHour(hour) && slots.includes(Math.round(Number(hour) * 60) / 60);
   } catch (error) {
-    console.error("[AvailabilityDB] isSlotAvailable: fallo leyendo excepciones de agenda:", error.message);
+    console.error("[AvailabilityDB] isSlotAvailable: fallo leyendo excepciones o capacidad de agenda:", error.message);
     return false;
   }
   return isSlotAvailableWithConfig({ dateKey, hour, serviceType, businessHours, exception, referenceDate, tenantId, excludeAppointmentId, manual });
 };
 
 /** Horas reservables de un día para el formulario manual del dashboard. */
-const listAvailableSlotsForDate = async ({ dateKey, serviceType, tenantId, referenceDate, manual = false }) => {
+const listAvailableSlotsForDate = async ({ dateKey, serviceType, tenantId, referenceDate, manual = false, serviceId, staffId, excludeAppointmentId }) => {
   const key = toDateKey(dateKey);
   const type = normalizeServiceType(serviceType);
   if (!key || ![SERVICE_TYPES.VET, SERVICE_TYPES.GROOMING].includes(type)) {
@@ -258,6 +300,11 @@ const listAvailableSlotsForDate = async ({ dateKey, serviceType, tenantId, refer
 
   const { startHour, endHourExclusive } = resolveHourWindow(type, key, businessHours, exception);
   if (startHour === null || endHourExclusive === null) return [];
+  const capacitySlots = await capacityStarts({
+    tenantId, dateKey: key, serviceType: type, serviceId, staffId, excludeAppointmentId,
+    businessHours, exception, referenceDate, manual,
+  });
+  if (capacitySlots !== null) return capacitySlots;
   const bookedHours = await getBookedHoursForDate(key, type, tenantId);
   const slotMinutes = reservationSlotMinutes(type);
   const stepMinutes = type === SERVICE_TYPES.VET ? 30 : slotMinutes;
@@ -276,7 +323,7 @@ const listAvailableSlotsForDate = async ({ dateKey, serviceType, tenantId, refer
 /**
  * Próximo turno grooming libre (20 min) en los próximos 30 días hábiles.
  * Solo retorna slots al menos 30 minutos en el futuro (hora Bogotá).
- * @param {{ referenceDate?: Date|string, tenantId?: string }} [options]
+ * @param {{ referenceDate?: Date|string, tenantId?: string, dateKey?: string, serviceId?: string, staffId?: string, excludeAppointmentId?: string }} [options]
  * @returns {Promise<{ date: string, hour: number }|null>}
  */
 const findNextAvailableGroomingSlot = async (options = {}) => {
@@ -289,6 +336,18 @@ const findNextAvailableGroomingSlot = async (options = {}) => {
 
   let businessHours = null;
   try {
+    // El Portal puede solicitar una fecha concreta. En modo de capacidad no
+    // presentar como respuesta para ese día un hueco de otra fecha.
+    if (options.dateKey != null && await getCapacityPolicy(prisma, options.tenantId, SERVICE_TYPES.GROOMING)) {
+      const key = options.dateKey;
+      if (typeof key !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(key)) return null;
+      const [year, month, day] = key.split("-").map(Number);
+      if (dateKeyFromParts(year, month - 1, day) !== key) return null;
+      const slots = await listAvailableSlotsForDate({
+        ...options, referenceDate, serviceType: SERVICE_TYPES.GROOMING, manual: false,
+      });
+      return slots.length ? { date: key, hour: slots[0] } : null;
+    }
     businessHours = await getBusinessHours(options.tenantId);
   } catch (error) {
     console.error("[AvailabilityDB] findNextAvailableGroomingSlot: fallo leyendo configuración del establecimiento:", error.message);
@@ -304,6 +363,17 @@ const findNextAvailableGroomingSlot = async (options = {}) => {
       }
 
       const { startHour, endHourExclusive } = resolveHourWindow(SERVICE_TYPES.GROOMING, cursor, businessHours, exception);
+
+      const capacitySlots = await capacityStarts({
+        tenantId: options.tenantId, dateKey: cursor, serviceType: SERVICE_TYPES.GROOMING,
+        serviceId: options.serviceId, staffId: options.staffId, excludeAppointmentId: options.excludeAppointmentId,
+        businessHours, exception, referenceDate,
+      });
+      if (capacitySlots !== null) {
+        if (capacitySlots.length) return { date: cursor, hour: capacitySlots[0] };
+        cursor = addOneDay(cursor);
+        continue;
+      }
 
       const slotMinutes = reservationSlotMinutes(SERVICE_TYPES.GROOMING);
       const bookedHours = await getBookedHoursForDate(cursor, SERVICE_TYPES.GROOMING, options.tenantId);
@@ -356,6 +426,9 @@ const suggestAvailableVetSlots = async ({
   limit = MAX_VET_SUGGESTIONS,
   tenantId,
   referenceDate,
+  serviceId,
+  staffId,
+  excludeAppointmentId,
 } = {}) => {
   let key = toDateKey(dateKey) || toDateKey(new Date());
   const max = Math.min(Math.max(Number(limit) || MAX_VET_SUGGESTIONS, 1), 10);
@@ -383,6 +456,13 @@ const suggestAvailableVetSlots = async ({
       }
     }
 
+    const capacitySlots = await capacityStarts({
+      tenantId, dateKey: key, serviceType: SERVICE_TYPES.VET, serviceId, staffId, excludeAppointmentId,
+      businessHours, exception, referenceDate,
+    });
+    if (capacitySlots !== null) {
+      return { dateKey: key, hours: capacitySlots.filter(hour => hour !== requested).slice(0, max) };
+    }
     const booked = await getBookedHoursForDate(key, SERVICE_TYPES.VET, tenantId);
     const suggestions = [];
     const { startHour, endHourExclusive } = resolveHourWindow(SERVICE_TYPES.VET, key, businessHours, exception);

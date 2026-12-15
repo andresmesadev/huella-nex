@@ -17,6 +17,11 @@ test('schema review covers the generated client and rejects new models/fields be
 test('exported relations cannot refer to another tenant or an omitted parent', () => {
   const records = { Tenant: [{ id: 'a' }], Staff: [{ id: 'own', tenantId: 'a' }], User: [{ id: 'owner', tenantId: 'a' }], Appointment: [{ id: 'visit', tenantId: 'a', staffId: 'own', userId: 'owner' }] };
   validateReferences(records);
+  records.Tenant[0].agendaCapacity = { vet: { staffLimits: { own: 2 } } };
+  validateReferences(records);
+  records.Tenant[0].agendaCapacity.vet.staffLimits.foreign = 1;
+  assert.throws(() => validateReferences(records), /FOREIGN_OR_MISSING_REFERENCE/);
+  delete records.Tenant[0].agendaCapacity;
   records.Appointment[0].staffId = 'foreign';
   assert.throws(() => validateReferences(records), /FOREIGN_OR_MISSING_REFERENCE/);
   assert.throws(() => validateReferences({
@@ -29,7 +34,9 @@ test('verified case is mandatory and export snapshot is repeatable-read and read
   const archivedAt = '2026-11-18T20:00:00.000Z';
   const fixedExpenseDueOn = '2026-12-15T00:00:00.000Z';
   const fixtures = {
-    Tenant: [{ id: 't' }], User: [{ id: 'client', tenantId: 't', archivedAt }],
+    Tenant: [{ id: 't', agendaCapacity: { vet: { limit: 2, defaultMinutes: 60, lastStart: null, staffLimits: {} } } }],
+    Appointment: [{ id: 'a', tenantId: 't', capacityMinutes: 90 }],
+    User: [{ id: 'client', tenantId: 't', archivedAt }],
     Pet: [{ id: 'pet', tenantId: 't', ownerId: 'client', archivedAt }],
     FixedExpense: [{ id: 'schedule', tenantId: 't', amount: '500000', frequency: 'semimonthly' }],
     Expense: [{ id: 'payment', tenantId: 't', fixedExpenseId: 'schedule', fixedExpenseDueOn }],
@@ -48,6 +55,8 @@ test('verified case is mandatory and export snapshot is repeatable-read and read
   assert.equal(packet.records.ApiKey, undefined); assert.equal(packet.records.WhatsAppConnection, undefined);
   assert.equal(packet.omittedFields.Message, 'whatsappAudioId');
   assert.equal(packet.records.User[0].archivedAt, archivedAt);
+  assert.deepEqual(packet.records.Tenant[0].agendaCapacity, fixtures.Tenant[0].agendaCapacity);
+  assert.equal(packet.records.Appointment[0].capacityMinutes, 90);
   assert.equal(packet.records.Pet[0].archivedAt, archivedAt);
   assert.equal(packet.records.FixedExpense[0].amount, '500000');
   assert.equal(packet.records.Expense[0].fixedExpenseId, 'schedule');

@@ -15,17 +15,22 @@ export function DashboardAccessProvider({ children }: { children: React.ReactNod
   const [failed, setFailed] = useState(false);
   const requestVersion = useRef(0);
   const inFlight = useRef<AbortController | null>(null);
+  const lastAttempt = useRef(0);
   const retryAt = useRef(0);
   const revoked = useRef(false);
   const invalidate = useCallback(() => { ++requestVersion.current; }, []);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (configurationChanged = false) => {
     // A known offline browser cannot revalidate permissions. Preserve the mounted
     // workspace; every authenticated operation still checks access on the server.
-    if (!navigator.onLine || revoked.current || inFlight.current || Date.now() < retryAt.current) return;
+    const now = Date.now();
+    if (!navigator.onLine || revoked.current || now < retryAt.current) return;
+    if (!configurationChanged && (inFlight.current || now - lastAttempt.current < 2000)) return;
+    // A read started before the settings save may still carry the old areas.
+    inFlight.current?.abort();
     const version = ++requestVersion.current;
     const controller = new AbortController();
     inFlight.current = controller;
-    retryAt.current = Date.now() + 2000;
+    lastAttempt.current = now;
     const timeout = setTimeout(() => controller.abort(), 15000);
     try {
       const response = await fetch(proxyUrl("/api/dashboard/access" + (tenant ? "?tenantId=" + encodeURIComponent(tenant) : "")), { cache: "no-store", signal: controller.signal });
@@ -65,8 +70,9 @@ export function DashboardAccessProvider({ children }: { children: React.ReactNod
     window.addEventListener("online", refreshIfActive);
     const offline = () => { if (active) setFailed(true); };
     window.addEventListener("offline", offline);
-    window.addEventListener("mateos-business-config-updated", refreshIfActive);
-    return () => { active = false; invalidate(); inFlight.current?.abort(); inFlight.current = null; retryAt.current = 0; revoked.current = false; setAccess(null); clearInterval(timer); window.removeEventListener("focus", refreshIfActive); window.removeEventListener("online", refreshIfActive); window.removeEventListener("offline", offline); window.removeEventListener("mateos-business-config-updated", refreshIfActive); };
+    const refreshConfiguration = () => { if (active) void refresh(true); };
+    window.addEventListener("mateos-business-config-updated", refreshConfiguration);
+    return () => { active = false; invalidate(); inFlight.current?.abort(); inFlight.current = null; lastAttempt.current = 0; retryAt.current = 0; revoked.current = false; setAccess(null); clearInterval(timer); window.removeEventListener("focus", refreshIfActive); window.removeEventListener("online", refreshIfActive); window.removeEventListener("offline", offline); window.removeEventListener("mateos-business-config-updated", refreshConfiguration); };
   }, [refresh, invalidate]);
   const current = access?.tenant === tenant ? access.value : null;
   if (!current) return failed ? <SessionRecovery onRetry={() => void refresh()} /> : <div className="m-8 rounded-2xl border bg-white p-6" role="status">Preparando tu espacio de trabajo…</div>;

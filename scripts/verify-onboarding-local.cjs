@@ -18,8 +18,9 @@ const tenantConfiguration = process.argv.includes('--tenant-configuration');
 const serviceVisibility = process.argv.includes('--service-visibility');
 const generalBusinessCycles = serviceVisibility || tenantConfiguration || supportLifecycle || guidedBusinessSetup || process.argv.includes('--general-business-cycles') || process.argv.includes('--assisted-beta-browser');
 const basicGrooming = process.argv.includes('--basic-grooming');
-const productReview = basicGrooming || generalBusinessCycles || process.argv.includes('--product-final-review');
-const output = path.join(root, basicGrooming ? '.cache/basic-grooming' : serviceVisibility && guidedBusinessSetup ? '.cache/external-business-demo' : serviceVisibility ? '.cache/service-visibility' : tenantConfiguration ? '.cache/tenant-configuration' : supportLifecycle ? '.cache/support-lifecycle' : guidedBusinessSetup ? '.cache/guided-business-setup' : generalBusinessCycles ? '.cache/general-business-cycles' : productReview ? '.cache/product-final-review' : '.cache/onboarding-verification');
+const fourBusinesses = process.argv.includes('--four-businesses');
+const productReview = fourBusinesses || basicGrooming || generalBusinessCycles || process.argv.includes('--product-final-review');
+const output = path.join(root, fourBusinesses ? '.cache/four-businesses' : basicGrooming ? '.cache/basic-grooming' : serviceVisibility && guidedBusinessSetup ? '.cache/external-business-demo' : serviceVisibility ? '.cache/service-visibility' : tenantConfiguration ? '.cache/tenant-configuration' : supportLifecycle ? '.cache/support-lifecycle' : guidedBusinessSetup ? '.cache/guided-business-setup' : generalBusinessCycles ? '.cache/general-business-cycles' : productReview ? '.cache/product-final-review' : '.cache/onboarding-verification');
 const image = 'pgvector/pgvector:0.8.6-pg18-bookworm';
 let container, pool, prisma, backend, frontend, browser, base, apiBase, passed = 0;
 let frontendLogs = '';
@@ -101,10 +102,20 @@ async function main() {
     await waitFor(async () => frontend.exitCode === null && (await fetch(base + '/onboarding')).ok, 'Next.js production preview');
     fs.mkdirSync(output, { recursive: true });
     browser = await chromium.launch({ headless: true, channel: process.env.MATEOS_BROWSER_CHANNEL || 'chrome' });
+    if (fourBusinesses) {
+      await require('./simulate-four-businesses.cjs')({ prisma, base, browser, password, output, check, reviewFixture });
+      console.log(`Four businesses: ${passed} passed, 0 failed. Disposable data only.`);
+      return;
+    }
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
     if (reviewFixture) await reviewFixture.guardBrowser(context);
     const page = await context.newPage(); const errors = [];
     page.on('pageerror', error => errors.push(error.message));
+    if (process.argv.includes('--agenda-capacity')) {
+      await require('./verify-agenda-capacity-browser.cjs')({ base, context, page, prisma, password, output, check });
+      assert.deepEqual(errors, []);
+      return;
+    }
     await page.goto(base + '/onboarding');
     let oldRequested;
     const startedOld = new Promise(resolve => { oldRequested = resolve; });

@@ -33,6 +33,8 @@ jest.mock("../../lib/prisma", () => {
     domainEvent: {
       create: jest.fn(),
     },
+    automationRule: { findMany: jest.fn().mockResolvedValue([]) },
+    eventDelivery: { create: jest.fn().mockImplementation(async ({ data }) => ({ id: 'delivery-1', ...data })) },
   };
   // Unidad de Trabajo del Entregable Puente: el fake ejecuta el callback con
   // el mismo cliente como tx (suficiente para verificar el flujo).
@@ -279,6 +281,7 @@ describe("POST /api/dashboard/appointments/:id/complete", () => {
     expect(chargeData.origin).toBe("system_appointment_completed");
     expect(chargeData.total).toBe(50000);
     expect(chargeData.appointmentId).toBe("appt-1");
+    expect(prisma.automationRule.findMany).toHaveBeenCalled();
     // Sin staff/servicio asignados no se genera comisión (precondición del reactivo).
     expect(prisma.commission.create).not.toHaveBeenCalled();
   });

@@ -29,5 +29,6 @@ router.use(require("./dashboard/events.routes"));
 router.use(require("./dashboard/agents.routes"));
 router.use(require("./dashboard/automations.routes"));
 router.use(require("./dashboard/agenda-exceptions.routes"));
+router.use(require("./dashboard/agenda-capacity.routes"));
 
 module.exports = router;

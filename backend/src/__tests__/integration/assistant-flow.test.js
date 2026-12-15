@@ -32,6 +32,16 @@ beforeEach(() => {
 });
 afterEach(() => jest.useRealTimers());
 const grooming = { step: STEPS.AWAITING_GROOMING_SLOT_CONFIRM, pet_name: "Matías", pet_type: "dog", requested_service: "bath_grooming", scheduling_date_key: "2026-10-13", scheduling_hour: 11 };
+test("a concurrent booking takes the last place during WhatsApp confirmation", async () => {
+  const { SlotAlreadyBookedError } = require("../../services/errors/slot-already-booked.error");
+  start({ ...grooming, step: STEPS.AWAITING_CONFIRMATION });
+  appointments.createAppointment.mockRejectedValueOnce(new SlotAlreadyBookedError({ capacity: true }));
+  const answer = await processIncomingMessage(body("Sí, confirmo"));
+  expect(appointments.createAppointment).toHaveBeenCalledTimes(1);
+  expect(answer.appointment).toBeNull();
+  expect(answer.session).toMatchObject({ step: STEPS.AWAITING_DATE_TIME, scheduling_hour: null, scheduling_date_key: null });
+  expect(answer.reply).toContain("ya no está disponible");
+});
 test.each(["Si acepto a las 11", "Sí, acepto las 11:00", "Sí, acepto el martes 13 de octubre a las 11"])("accepting the offered slot with its time does not repeat the offer: %s", async text => {
   start(grooming);
   const answer = await processIncomingMessage(body(text));

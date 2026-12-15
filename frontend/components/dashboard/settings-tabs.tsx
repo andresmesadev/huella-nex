@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { BusinessModules } from "@/components/dashboard/business-modules";
 import { StaffManager } from "@/components/dashboard/staff-manager";
 import { ContactsImporter } from "@/components/dashboard/contacts-importer";
-import { SetupGuide } from "@/components/dashboard/setup-guide";
+import { SetupGuide, type GuideTarget } from "@/components/dashboard/setup-guide";
 import { GeneralInfoSection, LocationServicesSection, ScheduleSection } from "@/components/dashboard/settings-view";
 import { type ServiceRow, type TenantProfile } from "@/app/dashboard/settings/page";
 
@@ -26,15 +26,24 @@ function resolveTab(value: string | null): Tab {
 }
 
 type Props = { profile: TenantProfile | null; services: ServiceRow[]; initialTab?: string; guideOpen?: boolean };
-type Navigation = { tab: Tab } | { href: string };
+type Navigation = { tab: Tab; target?: GuideTarget } | { href: string };
 
-function revealSection(tab: Tab) {
-  requestAnimationFrame(() => document.getElementById(`settings-panel-${tab}`)?.scrollIntoView({ block: "start" }));
+function revealSection(tab: Tab, target?: GuideTarget) {
+  requestAnimationFrame(() => {
+    const control = target && document.getElementById(target);
+    if (control) {
+      control.focus({ preventScroll: true });
+      control.scrollIntoView({ block: target === "area-retail" ? "center" : "start" });
+    } else {
+      document.getElementById(`settings-panel-${tab}`)?.scrollIntoView({ block: "start" });
+    }
+  });
 }
 
 export function SettingsTabs({ profile, services, initialTab, guideOpen }: Props) {
   const router = useRouter();
   const [active, setActive] = useState<Tab>(resolveTab(initialTab ?? null));
+  const [capacityStatus, setCapacityStatus] = useState("Consultando cupos…");
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [pending, setPending] = useState<Navigation | null>(null);
@@ -56,13 +65,14 @@ export function SettingsTabs({ profile, services, initialTab, guideOpen }: Props
     // A section is a selection within Administration, not a new page in the history.
     window.history.replaceState(null, "", url.pathname + url.search + url.hash);
     setActive(target.tab);
-    revealSection(target.tab);
+    if (target.tab === "agenda") setCapacityStatus("Consultando cupos…");
+    revealSection(target.tab, target.target);
   }
 
-  function select(tab: Tab) {
+  function select(tab: Tab, target?: GuideTarget) {
     if (saving) return;
-    if (tab === active) { revealSection(tab); return; }
-    if (dirty) setPending({ tab }); else navigate({ tab });
+    if (tab === active) { revealSection(tab, target); return; }
+    if (dirty) setPending({ tab, target }); else navigate({ tab, target });
   }
 
   useEffect(() => {
@@ -104,7 +114,8 @@ export function SettingsTabs({ profile, services, initialTab, guideOpen }: Props
 
   return (
     <div className="space-y-6">
-      <SetupGuide profile={profile} services={services} onSelect={select} startOpen={guideOpen} />
+      <SetupGuide profile={profile} services={services} onSelect={select} startOpen={guideOpen}
+        editorStatus={active === "agenda" ? capacityStatus : undefined} />
       <div className="rounded-2xl border border-border bg-card p-1.5 shadow-sm">
         <div role="tablist" aria-label="Secciones de Administración" className="flex flex-wrap gap-1">
           {TABS.map(({ id, label, icon: Icon }) => (
@@ -131,7 +142,7 @@ export function SettingsTabs({ profile, services, initialTab, guideOpen }: Props
         {active === "general" && <GeneralInfoSection key={profile?.id} profile={profile} onDirtyChange={reportDirty} onSavingChange={reportSaving} />}
         {active === "areas" && <BusinessModules initial={profile?.activeModules ?? []} onDirtyChange={reportDirty} onSavingChange={reportSaving} />}
         {active === "localizacion" && <LocationServicesSection profile={profile} services={services} onDirtyChange={reportDirty} onSavingChange={reportSaving} />}
-        {active === "agenda" && <ScheduleSection profile={profile} onDirtyChange={reportDirty} onSavingChange={reportSaving} onOpenTeam={() => select("usuarios")} />}
+        {active === "agenda" && <ScheduleSection profile={profile} onDirtyChange={reportDirty} onSavingChange={reportSaving} onOpenTeam={() => select("usuarios")} onCapacityStatus={setCapacityStatus} />}
         {active === "usuarios" && <StaffManager profile={profile} onDirtyChange={reportDirty} onSavingChange={reportSaving} />}
         {active === "importar" && <div className="max-w-2xl space-y-4">
           <div><h2 className="text-xl font-bold">Importar clientes y mascotas</h2><p className="mt-2 text-sm text-muted-foreground">Carga un CSV en el formato de Huella Nex y revisa sus datos antes de importar. Los contactos existentes se actualizan por su número de WhatsApp.</p></div>

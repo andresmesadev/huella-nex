@@ -3,6 +3,7 @@ const router = express.Router();
 const prisma = require("../../lib/prisma");
 const { paymentShares } = require('../../contexts/finance/domain/payment-allocation');
 const { commissionReserve } = require('../../contexts/finance/domain/rules/financial-summary.rules');
+const { merchandiseQueries, readMerchandise } = require('./report-merchandise');
 const { bogotaMonthBounds, currentBogotaYearMonth, readReportPeriod, readReportYear, dateRange, cents, metric } = require('./report-period');
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -23,12 +24,14 @@ router.get("/reports/summary", async (req, res) => {
     const { tenantId } = req.tenant;
     const tf = { tenantId };
     const { current, prev, metadata } = req.reportPeriod;
+    const showCosts = req.access?.capabilities?.finance && req.access.capabilities.inventory_manage;
 
     const [
       revCurrent, revPrev,
       apptCurrent, apptPrev,
       clientsCurrent, clientsPrev,
       petsCurrent, petsPrev, expenseCurrent, expensePrev, establishment, professionalGroups, previousProfessional, professionalNames,
+      ...merchandiseRows
     ] = await prisma.$transaction([
       prisma.transaction.aggregate({ _sum: { total: true }, _count: { _all: true }, where: { ...tf, status: 'active', paidAt: dateRange(current) } }),
       prisma.transaction.aggregate({ _sum: { total: true }, _count: { _all: true }, where: { ...tf, status: 'active', paidAt: dateRange(prev) } }),
@@ -44,6 +47,7 @@ router.get("/reports/summary", async (req, res) => {
       prisma.commission.groupBy({ by: ['staffId'], where: { ...tf, status: 'active', completedAt: dateRange(current) }, _sum: { staffShare: true }, _count: { _all: true } }),
       prisma.commission.aggregate({ where: { ...tf, status: 'active', completedAt: dateRange(prev) }, _sum: { staffShare: true } }),
       prisma.staff.findMany({ where: tf, select: { id: true, name: true } }),
+      ...(showCosts ? merchandiseQueries(prisma, tenantId, current) : []),
     ], { isolationLevel: 'RepeatableRead' });
 
     const names = new Map(professionalNames.map(row => [row.id, row.name]));
@@ -54,6 +58,7 @@ router.get("/reports/summary", async (req, res) => {
     res.json({
       ...metadata,
       establishment,
+      ...(showCosts ? { merchandise: readMerchandise(merchandiseRows, reserve.netAfterCommissions) } : {}),
       professionalShare: metric(reserve.staffCommissionTotal, previousReserve.staffCommissionTotal, true),
       afterProfessionalShare: metric(reserve.netAfterCommissions, previousReserve.netAfterCommissions, true),
       professionals,

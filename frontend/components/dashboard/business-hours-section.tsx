@@ -8,12 +8,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { AgendaExceptionsManager } from "@/components/dashboard/agenda-exceptions-manager";
+import { AgendaCapacitySection } from "@/components/dashboard/agenda-capacity-section";
+import { useDashboardAccess } from "@/components/dashboard/dashboard-access-provider";
+import { canEditCapacity } from "@/lib/agenda-capacity";
 import { useToast } from "@/components/ui/toast";
 import { proxyUrl } from "@/lib/api";
 import { tenantQuery, useTenant } from "@/lib/use-tenant";
 import { copyMondayToOpenDays, displayedDay, hoursErrors, hoursPayload, hoursSignature, readHoursDraft, WEEK_DAYS, type HoursDraft, type WeekHours } from "@/lib/business-hours-editor";
 
-type Props = { profile: TenantProfile | null; onDirtyChange?: (dirty: boolean) => void; onSavingChange?: (saving: boolean) => void; onOpenTeam?: () => void };
+type Props = { profile: TenantProfile | null; onDirtyChange?: (dirty: boolean) => void; onSavingChange?: (saving: boolean) => void; onOpenTeam?: () => void; onCapacityStatus?: (summary: string) => void };
 const AREAS = [{ key: "vet", module: "veterinary", label: "Veterinaria", icon: Stethoscope }, { key: "grooming", module: "grooming", label: "Peluquería", icon: Scissors }] as const;
 
 function WeekEditor({ scope, title, hours, fallback, errors, onChange, onCopy }: {
@@ -34,23 +37,27 @@ function WeekEditor({ scope, title, hours, fallback, errors, onChange, onCopy }:
   </div>;
 }
 
-export function BusinessHoursSection({ profile, onDirtyChange, onSavingChange, onOpenTeam }: Props) {
+export function BusinessHoursSection({ profile, onDirtyChange, onSavingChange, onOpenTeam, onCapacityStatus }: Props) {
   const router = useRouter();
   const tenant = useTenant();
+  const access = useDashboardAccess();
+  const showCapacity = canEditCapacity(access?.role, profile?.activeModules ?? []);
   const { toast } = useToast();
   const [draft, setDraft] = useState(() => readHoursDraft(profile?.businessHours));
   const [saved, setSaved] = useState(() => hoursSignature(readHoursDraft(profile?.businessHours)));
   const [saving, setSaving] = useState(false);
   const [exceptionDirty, setExceptionDirty] = useState(false);
   const [exceptionSaving, setExceptionSaving] = useState(false);
+  const [capacityDirty, setCapacityDirty] = useState(false);
+  const [capacitySaving, setCapacitySaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [justSaved, setJustSaved] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
   const request = useRef(false);
   const dirty = hoursSignature(draft) !== saved;
-  const busy = saving || exceptionSaving;
+  const busy = saving || exceptionSaving || (showCapacity && capacitySaving);
   const validation = hoursErrors(draft);
-  useEffect(() => { onDirtyChange?.(dirty || exceptionDirty); }, [dirty, exceptionDirty, onDirtyChange]);
+  useEffect(() => { onDirtyChange?.(dirty || exceptionDirty || (showCapacity && capacityDirty)); }, [dirty, exceptionDirty, showCapacity, capacityDirty, onDirtyChange]);
   useEffect(() => { onSavingChange?.(busy); }, [busy, onSavingChange]);
   function update(next: HoursDraft) { setDraft(next); setError(null); setJustSaved(false); }
   function change(scope: "general" | "vet" | "grooming", day: BusinessHourDay, field: keyof DayHours, value: string | boolean) {
@@ -93,6 +100,10 @@ export function BusinessHoursSection({ profile, onDirtyChange, onSavingChange, o
       <footer className="space-y-4 border-t border-border bg-muted/20 p-5 sm:px-7">{error && <p role="alert" className="rounded-lg border border-danger-border bg-danger-surface p-3 text-sm text-danger">{error}</p>}<div className="flex flex-wrap items-center justify-between gap-3"><p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">{justSaved && <Check aria-hidden="true" className="h-4 w-4 text-primary" />}{saving ? "Guardando horarios…" : dirty ? "Tienes cambios de horario sin guardar." : justSaved ? "Horarios guardados." : "No hay cambios pendientes."}</p><div className="flex flex-wrap gap-2">{dirty && <Button type="button" variant="outline" disabled={busy} onClick={() => { update(JSON.parse(saved) as HoursDraft); setShowErrors(false); }}>Deshacer cambios</Button>}<Button type="submit" disabled={busy || !dirty}><Save aria-hidden="true" />{saving ? "Guardando…" : "Guardar horarios"}</Button></div></div></footer>
     </form>
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-5"><div><h3 className="flex items-center gap-2 font-semibold"><Users aria-hidden="true" className="h-4 w-4 text-primary" />Disponibilidad del equipo</h3><p className="mt-1 text-sm text-muted-foreground">Los horarios y las ausencias de cada profesional se gestionan en Equipo y accesos.</p></div><Button type="button" variant="outline" disabled={busy} onClick={onOpenTeam ?? (() => router.push(teamUrl))}>Ver equipo y accesos</Button></div>
-    <AgendaExceptionsManager disabled={saving} onDirtyChange={setExceptionDirty} onSavingChange={setExceptionSaving} />
+    {showCapacity && <div id="settings-capacity" role="group" aria-label="Cupos por área y profesional" tabIndex={-1} className="scroll-mt-40 rounded-2xl focus-visible:outline-2 focus-visible:outline-ring">
+      <AgendaCapacitySection key={profile?.id} disabled={saving || exceptionSaving} onStatus={onCapacityStatus}
+        onDirtyChange={setCapacityDirty} onSavingChange={setCapacitySaving} />
+    </div>}
+    <AgendaExceptionsManager disabled={saving || (showCapacity && capacitySaving)} onDirtyChange={setExceptionDirty} onSavingChange={setExceptionSaving} />
   </div>;
 }

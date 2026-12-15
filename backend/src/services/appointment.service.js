@@ -5,6 +5,7 @@ const { findPetByNameAndOwner, findOrCreatePet } = require("./pet.service");
 const { resetGroomingReminderForPet } = require("./reminder.service");
 const availabilityDb = require("./availability-db.service");
 const { reservationSlotMinutes } = require("../lib/reservation-slot");
+const { reserveCapacity } = require("./agenda-capacity.service");
 const { SERVICE_TYPES, toDateKey } = require("./availability.service");
 const { SlotAlreadyBookedError } = require("./errors/slot-already-booked.error");
 const { isDuplicatePetAppointment, DuplicatePetAppointmentError } = require('./errors/duplicate-pet-appointment.error');
@@ -307,31 +308,37 @@ const createAppointment = async (data) => {
             if (!contact) throw Object.assign(new Error("El cliente o la mascota está archivado."), { code: "ARCHIVED_CONTACT", status: 409 });
           }
           await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey})::bigint)::text AS locked`;
-          const assignedId = staffId || (autoAssignGroomer ? await require('./staff-scheduling.service').uniqueGroomer(tx, { tenantId, date: appointmentData.date, serviceId, serviceType }) : null);
-          if (assignedId) {
-            const { lockStaff, assertStaffAssignment } = require('./staff-scheduling.service');
-            await lockStaff(tx, assignedId);
-            const service = serviceId ? await tx.service.findFirst({ where: { id: serviceId, tenantId }, include: { category: true } }) : null;
-            await assertStaffAssignment(tx, { staffId: assignedId, tenantId, date: appointmentData.date, service, serviceType });
-            appointmentData.staffId = assignedId;
-          }
-          const conflict = await tx.appointment.findFirst({
-            where: {
+          const reservation = await reserveCapacity(tx, {
+            tenantId, bucket: appointmentData.availabilityBucket, date: appointmentData.date, serviceId, staffId,
+          });
+          if (reservation) Object.assign(appointmentData, reservation);
+          else {
+            const assignedId = staffId || (autoAssignGroomer ? await require('./staff-scheduling.service').uniqueGroomer(tx, { tenantId, date: appointmentData.date, serviceId, serviceType }) : null);
+            if (assignedId) {
+              const { lockStaff, assertStaffAssignment } = require('./staff-scheduling.service');
+              await lockStaff(tx, assignedId);
+              const service = serviceId ? await tx.service.findFirst({ where: { id: serviceId, tenantId }, include: { category: true } }) : null;
+              await assertStaffAssignment(tx, { staffId: assignedId, tenantId, date: appointmentData.date, service, serviceType });
+              appointmentData.staffId = assignedId;
+            }
+            const conflict = await tx.appointment.findFirst({
+              where: {
+                tenantId: appointmentData.tenantId,
+                availabilityBucket: appointmentData.availabilityBucket,
+                status: { not: "cancelled" },
+                date: {
+                  gt: new Date(appointmentData.date.getTime() - slotMs),
+                  lt: new Date(appointmentData.date.getTime() + slotMs),
+                },
+              },
+              select: { id: true },
+            });
+            if (conflict) throw new SlotAlreadyBookedError({
               tenantId: appointmentData.tenantId,
               availabilityBucket: appointmentData.availabilityBucket,
-              status: { not: "cancelled" },
-              date: {
-                gt: new Date(appointmentData.date.getTime() - slotMs),
-                lt: new Date(appointmentData.date.getTime() + slotMs),
-              },
-            },
-            select: { id: true },
-          });
-          if (conflict) throw new SlotAlreadyBookedError({
-            tenantId: appointmentData.tenantId,
-            availabilityBucket: appointmentData.availabilityBucket,
-            date: appointmentData.date,
-          });
+              date: appointmentData.date,
+            });
+          }
           if (data.transport !== undefined) {
             const { pricingAppointment, prepareTransport } = require('./grooming-transport.service');
             if (data.transport?.sharedWithId) await tx.$queryRaw`SELECT id FROM "Appointment" WHERE id = ${data.transport.sharedWithId} AND "tenantId" = ${tenantId} FOR UPDATE`;
@@ -340,7 +347,7 @@ const createAppointment = async (data) => {
             Object.assign(appointmentData, selection.data);
           }
           return tx.appointment.create({ data: appointmentData });
-        });
+        }, { maxWait: 15000, timeout: 15000 });
       } else {
         appointment = await prisma.appointment.create({ data: appointmentData });
       }
@@ -407,22 +414,27 @@ const rescheduleAppointment = async ({ userId, tenantId, appointmentId, date }) 
     if (!current || new Date(current.date).getTime() !== new Date(original.date).getTime()) {
       throw new Error("Appointment changed; select it again");
     }
-    if (current.staffId) {
-      const { lockStaff, assertStaffAssignment } = require("./staff-scheduling.service");
-      await lockStaff(tx, current.staffId);
-      const service = current.serviceId ? await tx.service.findFirst({ where: { id: current.serviceId, tenantId }, include: { category: true } }) : null;
-      await assertStaffAssignment(tx, { tenantId, staffId: current.staffId, date, service,
-        serviceType: current.serviceType, appointmentId });
+    const reservation = await reserveCapacity(tx, {
+      tenantId, bucket, date, serviceId: current.serviceId, staffId: current.staffId, excludeAppointmentId: appointmentId,
+    });
+    if (!reservation) {
+      if (current.staffId) {
+        const { lockStaff, assertStaffAssignment } = require("./staff-scheduling.service");
+        await lockStaff(tx, current.staffId);
+        const service = current.serviceId ? await tx.service.findFirst({ where: { id: current.serviceId, tenantId }, include: { category: true } }) : null;
+        await assertStaffAssignment(tx, { tenantId, staffId: current.staffId, date, service,
+          serviceType: current.serviceType, appointmentId });
+      }
+      const slotMs = reservationSlotMinutes(bucket) * 60000;
+      const conflict = await tx.appointment.findFirst({ where: {
+        id: { not: appointmentId }, tenantId, availabilityBucket: bucket,
+        status: { not: "cancelled" },
+        date: { gt: new Date(date.getTime() - slotMs), lt: new Date(date.getTime() + slotMs) },
+      }, select: { id: true } });
+      if (conflict) throw new SlotAlreadyBookedError({ tenantId, availabilityBucket: bucket, date });
     }
-    const slotMs = reservationSlotMinutes(bucket) * 60000;
-    const conflict = await tx.appointment.findFirst({ where: {
-      id: { not: appointmentId }, tenantId, availabilityBucket: bucket,
-      status: { not: "cancelled" },
-      date: { gt: new Date(date.getTime() - slotMs), lt: new Date(date.getTime() + slotMs) },
-    }, select: { id: true } });
-    if (conflict) throw new SlotAlreadyBookedError({ tenantId, availabilityBucket: bucket, date });
     if (current.transportMode && current.transportMode !== 'none' && (current.transportSharedWithId || await tx.appointment.count({ where: { tenantId, transportSharedWithId: appointmentId, status: { notIn: ['cancelled', 'no_show'] } } }))) throw new (require('./grooming-transport.service').TransportError)('Revisa los traslados compartidos con el equipo antes de reprogramar.');
-    return tx.appointment.update({ where: { ...owned, date: current.date }, data: { date,
+    return tx.appointment.update({ where: { ...owned, date: current.date }, data: { date, ...reservation,
       ...(current.transportMode && current.transportMode !== 'none' ? { transportPrice: null, transportPriceSource: null } : {}),
     } });
   }).catch(error => { if (isDuplicatePetAppointment(error)) throw new DuplicatePetAppointmentError(); throw error; });
@@ -491,7 +503,7 @@ const findAppointmentsByUser = async (userId) => {
  * único consumidor de `isSlotAvailable` que no transportaba `tenantId`).
  * @returns {Promise<boolean>}
  */
-const checkAppointmentConflict = async ({ date, serviceType, dateKey, hour, tenantId }) => {
+const checkAppointmentConflict = async ({ date, serviceType, dateKey, hour, tenantId, serviceId, staffId, excludeAppointmentId }) => {
   if (!serviceType) {
     throw new Error("serviceType is required");
   }
@@ -516,6 +528,8 @@ const checkAppointmentConflict = async ({ date, serviceType, dateKey, hour, tena
       hour: h,
       serviceType: availabilityType,
       tenantId,
+      ...(serviceId ? { serviceId } : {}), ...(staffId ? { staffId } : {}),
+      ...(excludeAppointmentId ? { excludeAppointmentId } : {}),
     });
 
     if (!available) {

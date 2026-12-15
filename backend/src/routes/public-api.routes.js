@@ -137,9 +137,8 @@ const CATEGORY_TO_AVAILABILITY_BUCKET = { veterinary: "vet", grooming: "grooming
 /**
  * POST /api/public/availability/slots
  * Body: { serviceId: string, dateKey?: string }
- * Reutiliza suggestAvailableVetSlots/findNextAvailableGroomingSlot
- * (availability-db.service.js) sin modificarlas — mismos exports ya
- * usados por el motor conversacional desde 6.2.
+ * Conserva el servicio resuelto para que duración, habilitación del
+ * profesional y área coincidan con la comprobación al reservar.
  */
 router.post("/availability/slots", requireScope("read:availability"), async (req, res) => {
   try {
@@ -158,11 +157,11 @@ router.post("/availability/slots", requireScope("read:availability"), async (req
     }
 
     if (bucket === "vet") {
-      const { dateKey: resolvedDateKey, hours } = await suggestAvailableVetSlots({ dateKey, tenantId });
+      const { dateKey: resolvedDateKey, hours } = await suggestAvailableVetSlots({ dateKey, tenantId, serviceId });
       return res.json({ available: hours.length > 0, slots: { dateKey: resolvedDateKey, hours } });
     }
 
-    const slot = await findNextAvailableGroomingSlot({ tenantId });
+    const slot = await findNextAvailableGroomingSlot({ tenantId, serviceId, dateKey });
     return res.json({ available: Boolean(slot), slots: slot });
   } catch (error) {
     if (error instanceof ServiceNotFoundError) {
@@ -184,9 +183,8 @@ router.post("/availability/slots", requireScope("read:availability"), async (req
  * userId exclusivamente de req.clientAuth.userId; tenantId exclusivamente
  * de req.apiKey.tenantId, verificado igual a req.clientAuth.tenantId antes
  * de continuar. Reutiliza getServiceCategory (verificación de tenant +
- * bucket) y createAppointment (sin modificarlo) — la protección de doble
- * reserva ya existe en el índice único que createAppointment ya respeta
- * (SlotAlreadyBookedError → 409).
+ * bucket) y createAppointment, que vuelve a comprobar la reserva de forma
+ * atómica (SlotAlreadyBookedError → 409).
  */
 router.post("/appointments", clientAuth, requireScope("write:appointments"), async (req, res) => {
   try {
@@ -222,7 +220,7 @@ router.post("/appointments", clientAuth, requireScope("write:appointments"), asy
       return res.status(400).json({ error: "dateKey y hour deben ser válidos" });
     }
 
-    if (!await isSlotAvailable({ dateKey, hour: Number(hour), serviceType: bucket, tenantId })) return res.status(409).json({ error: 'El horario solicitado no está disponible' });
+    if (!await isSlotAvailable({ dateKey, hour: Number(hour), serviceType: bucket, tenantId, serviceId })) return res.status(409).json({ error: 'El horario solicitado no está disponible' });
     const appointment = await createAppointment({
       userId,
       tenantId,

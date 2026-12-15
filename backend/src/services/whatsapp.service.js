@@ -8,6 +8,7 @@ const {
 const { getSession: getCachedSession, updateSession: updateCachedSession } = require("./memory.service");
 const { prepareBookingTurn, separateClientAndPet, isAcknowledgementOnly, selectCurrentPet, confirmsSelectedPet } = require("./booking-turn.service");
 const { buildBookingConfirmation } = require("./booking-message.service");
+const { SlotAlreadyBookedError } = require("./errors/slot-already-booked.error");
 const { classifyManagementRequest } = require("./assistant-protocol.service");
 const scheduling = require("./scheduling.service");
 const { findOrCreateUser, updateUserNameIfMissing } = require("./user.service");
@@ -394,7 +395,10 @@ const processSingleIncomingMessage = async (parsed) => {
   const turn = explicitManagement || managementStep ? { previous, freshRequest: false } : prepareBookingTurn(previous, parsed.text, turnNow, {
     ...explicitTerms,
     dateKey: explicitTerms.dateText ? scheduling.parseDateToKey(explicitTerms.dateText, turnNow) : null,
-    hour: explicitTerms.timeText ? scheduling.parseTimeToHour(explicitTerms.timeText) : null,
+    hour: explicitTerms.timeText ? await scheduling.parseSchedulingHour(
+      explicitTerms.timeText, tenantId,
+      previous.requested_service === "bath_grooming" ? "grooming" : previous.requested_service ? "vet" : null,
+    ) : null,
   });
   previous = turn.previous;
 
@@ -564,6 +568,17 @@ const processSingleIncomingMessage = async (parsed) => {
           error.operationAccepted = true;
           error.message = `Appointment ${persistedAppointment.id} persisted; session completion failed: ${error.message}`;
           throw error;
+        }
+        // The last place can be taken between the offer and final confirmation.
+        if (error instanceof SlotAlreadyBookedError && error.details.capacity) {
+          const session = updateSession(parsed.from, {
+            ...previous, step: STEPS.AWAITING_DATE_TIME, scheduling_date_key: null, scheduling_hour: null,
+          });
+          await syncConversationState(conversation?.id, { intent: session.intent, step: session.step });
+          return {
+            received: true, processed: true, ...parsed, user, conversation, appointment: null, session,
+            reply: "Ese horario ya no está disponible. ¿Qué otro día u hora te sirve?",
+          };
         }
         logger.error(
           "[WhatsApp] Error persisting appointment:",

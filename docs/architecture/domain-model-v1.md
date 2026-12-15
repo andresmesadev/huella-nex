@@ -191,6 +191,8 @@ Gestionar la identidad y el perfil de cada animal que recibe servicios en el est
 
 ### 4. Contexto: Agenda
 
+La [decisión 036](../decisions/036-capacidad-agenda.md) amplía la Disponibilidad para áreas que activan el control simultáneo. La Cita retiene la duración reservada. La Configuración del Negocio limita la ocupación del área y de cada profesional, respetando las habilitaciones de servicio existentes. La agenda compartida sigue vigente por defecto.
+
 **Objetivo**  
 Gestionar el tiempo del establecimiento. La Agenda es el corazón de la operación diaria: define cuándo, con quién, para qué mascota y a qué precio se presta cada servicio.
 
@@ -579,6 +581,7 @@ Conocer y mantener trazabilidad de la mercancía física del Establecimiento, ta
 - Gestionar catálogo, existencias, lotes y alertas del mismo Tenant.
 - Distinguir producto físico de servicio prestado. Registrar un baño o consulta no consume automáticamente mercancía ni genera otro cobro.
 - Distinguir anulación financiera de devolución física. Finanzas conserva su autoridad sobre dinero y cierres; Inventario sobre mercancía.
+- El [margen de productos](../decisions/037-guia-y-margen.md) es una lectura administrativa de cobros activos y costos históricos de las unidades vendidas. El resultado estimado del negocio descuenta el costo trazable del saldo posterior a comisiones cuando los gastos permiten separarlo. Ningún indicador modifica existencias, gastos, cierres ni comisiones.
 - Mantener datos independientes del canal, de la IA y de la historia clínica. Las autorizaciones y reglas concretas de módulos, unidades y lotes, arquitectura y persistencia están aprobadas; el esquema físico requiere aprobación antes de implementar.
 
 **Precisión de registro y corrección — 2026-10-20, validación local:** el alta puede
