@@ -725,6 +725,7 @@ model Tenant {
   address       String?
   logoUrl       String?
   businessHours Json?   // { mon: { open: "08:00", close: "18:00", active: true }, ... }
+  agendaCapacity Json?  // ADR 036. Sin clave del área se conserva la agenda compartida A6.
 
   // Entregable 4.3 — Configuración por Establecimiento (Alcance A): fuente
   // real que reemplaza los dos PrismaBusinessConfigReader hardcodeados de
@@ -1278,6 +1279,7 @@ model Appointment {
   // en escritura. Junto con tenantId + date forma la restricción única
   // parcial que reemplaza la verificación de conflicto no atómica existente.
   availabilityBucket String?
+  capacityMinutes Int? // Duración congelada al reservar con control de capacidad.
 
   // Operational fields (TAREA 9)
   serviceId   String?

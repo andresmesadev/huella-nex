@@ -26,8 +26,9 @@ const {
 } = require("../../services/medical-record.service");
 const { listInactiveClients } = require("../../services/dashboard-client.service");
 const { createAppointment, buildAppointmentDateTime } = require("../../services/appointment.service");
-const { assignmentReason, withStaffLock, assertStaffAssignment } = require('../../services/staff-scheduling.service');
+const { assignmentReason, lockStaff, assertStaffAssignment, uniqueGroomer } = require('../../services/staff-scheduling.service');
 const { isSlotAvailable, listAvailableSlotsForDate } = require("../../services/availability-db.service");
+const { getCapacityPolicy, reserveCapacity } = require("../../services/agenda-capacity.service");
 const { SlotAlreadyBookedError } = require("../../services/errors/slot-already-booked.error");
 const { isDuplicatePetAppointment, DuplicatePetAppointmentError } = require('../../services/errors/duplicate-pet-appointment.error');
 const {
@@ -365,13 +366,15 @@ router.get("/appointments/available-slots", async (req, res) => {
     const bucket = { veterinary: "vet", grooming: "grooming" }[appointmentBookingCategory(service)];
     if (!bucket) return res.status(422).json({ error: "Este servicio no admite reserva de horario" });
 
-    let slots = await listAvailableSlotsForDate({ dateKey, serviceType: bucket, tenantId, manual: true });
-    if (staffId) {
+    const capacityEnabled = Boolean(await getCapacityPolicy(prisma, tenantId, bucket));
+    let slots = await listAvailableSlotsForDate({ dateKey, serviceType: bucket, tenantId, manual: true,
+      ...(capacityEnabled ? { serviceId, staffId } : {}) });
+    if (staffId && !capacityEnabled) {
       const available = [];
       for (const hour of slots) if (!await assignmentReason(prisma, { staffId, tenantId, service, date: buildAppointmentDateTime(dateKey, hour) })) available.push(hour);
       slots = available;
     }
-    return res.json({ slots });
+    return res.json({ slots, ...(capacityEnabled ? { capacityEnabled } : {}) });
   } catch (error) {
     if (error.code === 'STAFF_UNAVAILABLE') return res.status(error.status).json({ error: error.message });
     console.error("[Dashboard] Available slots error:", error);
@@ -415,7 +418,9 @@ router.post("/appointments", async (req, res) => {
     }
     const bucket = { veterinary: "vet", grooming: "grooming" }[appointmentBookingCategory(service)];
     if (!bucket) return res.status(422).json({ error: "Este servicio no admite reserva de horario" });
-    const available = await isSlotAvailable({ dateKey, hour: Number(hour), serviceType: bucket, tenantId, manual: true });
+    const policy = await getCapacityPolicy(prisma, tenantId, bucket);
+    const available = await isSlotAvailable({ dateKey, hour: Number(hour), serviceType: bucket, tenantId, manual: true,
+      ...(policy ? { serviceId, staffId } : {}) });
     if (!available) return res.status(409).json({ error: "El horario no está disponible para este servicio" });
 
     const appointmentDate = buildAppointmentDateTime(dateKey, Number(hour));
@@ -645,6 +650,7 @@ router.patch("/appointments/:id", async (req, res) => {
     }
 
     // Service must belong to same tenant
+    let targetBucket;
     if (serviceId !== undefined) {
       if (['completed', 'cancelled', 'no_show'].includes(existing.status)) return res.status(422).json({ error: 'No se puede cambiar el servicio de una cita cerrada.' });
       if (serviceId) {
@@ -653,6 +659,7 @@ router.patch("/appointments/:id", async (req, res) => {
           include: { category: { select: { name: true } } },
         });
         if (!service) return res.status(404).json({ error: ERRORS.SERVICE_NOT_FOUND });
+        targetBucket = { veterinary: 'vet', grooming: 'grooming' }[appointmentBookingCategory(service)];
         if (req.access && !moduleAllowsAppointment(req.access, { service })) return res.status(403).json({ error: "El área de ese servicio no está habilitada." });
       }
       data.serviceId = serviceId || null;
@@ -719,19 +726,41 @@ router.patch("/appointments/:id", async (req, res) => {
     }
     return updated;
     }
-    const updated = automatic ? await prisma.$transaction(async tx => {
-      assignmentId = await require('../../services/staff-scheduling.service').uniqueGroomer(tx, { tenantId, date: existing.date, serviceId: selectedServiceId, serviceType: existing.serviceType, appointmentId: id }, status === 'in_progress');
-      if (assignmentId) data.staffId = assignmentId;
+    const reassign = staffId !== undefined || serviceId !== undefined || automatic || data.staffId;
+    const bucket = existing.availabilityBucket;
+    const updated = reassign ? await prisma.$transaction(async tx => {
+      // Configuration and reassignment must observe each other before validating.
+      if ((bucket || targetBucket) && tenantId) {
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${'agenda-policy:' + tenantId})::bigint)::text AS locked`;
+      }
+      const policy = await getCapacityPolicy(tx, tenantId, bucket);
+      if (serviceId && targetBucket !== bucket && (policy || await getCapacityPolicy(tx, tenantId, targetBucket))) {
+        return res.status(422).json({ error: 'Para cambiar de área, reserva una cita con disponibilidad en el área de destino.' });
+      }
+      if (policy) {
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${tenantId + ":" + bucket})::bigint)::text AS locked`;
+        if (staffId === null || (existing.serviceId && serviceId === null)) {
+          return res.status(422).json({ error: 'Con capacidad activa debes mantener el profesional y el servicio de la cita.' });
+        }
+        const reservation = await reserveCapacity(tx, { tenantId, bucket, date: existing.date, serviceId: selectedServiceId,
+          staffId: assignmentId || existing.staffId, excludeAppointmentId: id });
+        if (!reservation) throw new SlotAlreadyBookedError();
+        Object.assign(data, reservation);
+      } else if (automatic) {
+        assignmentId = await uniqueGroomer(tx, { tenantId, date: existing.date, serviceId: selectedServiceId, serviceType: existing.serviceType, appointmentId: id }, status === 'in_progress');
+        if (assignmentId) data.staffId = assignmentId;
+      } else if (assignmentId) {
+        await lockStaff(tx, assignmentId);
+        const service = selectedServiceId ? await tx.service.findFirst({ where: { id: selectedServiceId, tenantId }, include: { category: true } }) : null;
+        await assertStaffAssignment(tx, { staffId: assignmentId, tenantId, date: existing.date, service, serviceType: existing.serviceType, appointmentId: id });
+      }
       return write(tx);
-    }) : assignmentId ? await withStaffLock(assignmentId, async tx => {
-      const service = selectedServiceId ? await tx.service.findFirst({ where: { id: selectedServiceId, tenantId }, include: { category: true } }) : null;
-      await assertStaffAssignment(tx, { staffId: assignmentId, tenantId, date: existing.date, service, serviceType: existing.serviceType, appointmentId: id });
-      return write(tx);
-    }) : (existing.transportMode && existing.transportMode !== 'none') || finalPrice !== undefined ? await prisma.$transaction(tx => write(tx)) : await write(prisma);
+    }, { timeout: 15000 }) : (existing.transportMode && existing.transportMode !== 'none') || finalPrice !== undefined ? await prisma.$transaction(tx => write(tx)) : await write(prisma);
     if (res.headersSent) return;
     for (const publish of afterCommit) await publish();
     res.json(mapForActor(req, updated));
   } catch (error) {
+    if (error instanceof SlotAlreadyBookedError) return res.status(409).json({ error: 'La nueva asignación no tiene disponibilidad. Actualiza la agenda.' });
     if (error.code === 'GROOMING_TRANSPORT') return res.status(error.status).json({ error: error.message });
     if (['STAFF_UNAVAILABLE', 'STAFF_SELECTION_REQUIRED'].includes(error.code)) return res.status(error.status).json({ error: error.message, code: error.code, choices: error.choices });
     if (isDuplicatePetAppointment(error)) return res.status(409).json({ error: new DuplicatePetAppointmentError().message, code: 'DUPLICATE_PET_APPOINTMENT' });

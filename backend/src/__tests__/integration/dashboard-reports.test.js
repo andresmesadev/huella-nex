@@ -1,8 +1,9 @@
 const express = require('express');
 const request = require('supertest');
 jest.mock('../../lib/prisma', () => ({
-  tenant: { findUnique: jest.fn() }, transaction: { aggregate: jest.fn(), groupBy: jest.fn() }, transactionItem: { aggregate: jest.fn() },
-  expense: { aggregate: jest.fn() }, user: { count: jest.fn() }, appointment: { count: jest.fn(), findMany: jest.fn() }, $transaction: jest.fn(),
+  tenant: { findUnique: jest.fn() }, transaction: { aggregate: jest.fn(), groupBy: jest.fn(), findMany: jest.fn() }, transactionItem: { aggregate: jest.fn() },
+  inventoryMovement: { findMany: jest.fn() }, expense: { aggregate: jest.fn(), count: jest.fn() },
+  user: { count: jest.fn() }, appointment: { count: jest.fn(), findMany: jest.fn() }, $transaction: jest.fn(),
   commission: { groupBy: jest.fn(), aggregate: jest.fn() }, staff: { findMany: jest.fn() },
 }));
 const prisma = require('../../lib/prisma');
@@ -20,7 +21,10 @@ beforeEach(() => {
   prisma.tenant.findUnique.mockResolvedValue({ id: 'tenant-a', name: 'Mateos prueba', activeModules: ['veterinary', 'retail', 'grooming'] });
   prisma.$transaction.mockImplementation(queries => Promise.all(queries));
   prisma.transaction.aggregate.mockResolvedValue(aggregate('12500.29'));
+  prisma.transaction.findMany.mockResolvedValue([]);
+  prisma.inventoryMovement.findMany.mockResolvedValue([]);
   prisma.expense.aggregate.mockResolvedValue(aggregate('5000.10'));
+  prisma.expense.count.mockResolvedValue(0);
   prisma.appointment.count.mockResolvedValue(2); prisma.user.count.mockResolvedValue(1);
   prisma.appointment.findMany.mockResolvedValue([{ petId: 'pet-a' }, { petId: null }]);
   prisma.commission.groupBy.mockResolvedValue([]); prisma.commission.aggregate.mockResolvedValue({ _sum: { staffShare: null } }); prisma.staff.findMany.mockResolvedValue([]);
@@ -61,6 +65,23 @@ test('resumen aplica estado activo, tenant autenticado y centavos; mascotas sin 
   for (const mock of [prisma.transaction.aggregate, prisma.expense.aggregate]) for (const [query] of mock.mock.calls) expect(query.where).toMatchObject({ tenantId: 'tenant-a', status: 'active' });
   for (const [query] of prisma.appointment.count.mock.calls) expect(query.where.status.notIn).toEqual(['cancelled', 'no_show']);
   expect(prisma.$transaction.mock.calls[0][1]).toEqual({ isolationLevel: 'RepeatableRead' });
+  expect(response.body.merchandise.reason).toBe('no_sales');
+  const paid = prisma.transaction.findMany.mock.calls[0][0].where;
+  expect(paid).toEqual(prisma.transaction.aggregate.mock.calls[0][0].where);
+  expect(prisma.inventoryMovement.findMany.mock.calls[0][0].where).toMatchObject({
+    tenantId: 'tenant-a', lot: { is: { tenantId: 'tenant-a', movements: { some: {
+      tenantId: 'tenant-a', kind: 'sale', saleItem: { is: { transaction: { is: paid } } },
+    } } } },
+  });
+});
+
+test('un establecimiento sin Pet shop conserva el resumen y no consulta costos de inventario', async () => {
+  prisma.tenant.findUnique.mockResolvedValue({ id: 'tenant-a', activeModules: ['veterinary'] });
+  const response = await request(app()).get('/reports/summary');
+  expect(response.status).toBe(200);
+  expect(response.body.afterProfessionalShare.value).toBe(7500.19);
+  expect(response.body).not.toHaveProperty('merchandise');
+  expect(prisma.inventoryMovement.findMany).not.toHaveBeenCalled();
 });
 
 test('comparación equivalente usa días de Bogotá y respeta semanas y fin de año', () => {
@@ -101,6 +122,7 @@ test('las rutas comparten fechas equivalentes y rechazan comparaciones ambiguas'
 test.each(['receptionist', 'vet', 'groomer'])('%s no tiene acceso a las cifras administrativas', async role => {
   for (const path of ['summary', 'services', 'breakdown', 'revenue-by-month', 'clients-retention']) expect((await request(app(role)).get('/reports/' + path)).status).toBe(403);
   expect(prisma.transaction.aggregate).not.toHaveBeenCalled();
+  expect(prisma.inventoryMovement.findMany).not.toHaveBeenCalled();
 });
 
 test('rechaza períodos mal formados, futuros y sin tenant antes de consultar importes', async () => {

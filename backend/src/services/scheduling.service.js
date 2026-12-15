@@ -24,6 +24,8 @@ const {
 } = require("../lib/timezone");
 
 const availabilityDb = require("./availability-db.service");
+const { getCapacityPolicy } = require("./agenda-capacity.service");
+const prisma = require("../lib/prisma");
 const { getBusinessHours } = require("./business-config.service");
 const { getAgendaExceptionForDate } = require("./agenda-exception.service");
 
@@ -338,6 +340,19 @@ const parseTimeToHour = (timeText) => {
   return h;
 };
 
+// ADR 036. Interpretar la hora exacta en la rejilla de capacidad, incluso
+// cuando extractExplicitSchedulingTerms conserva el prefijo «a las» o
+// recorta el último punto de «a.m.». Fuera de esa área sigue el parser A6.
+async function parseSchedulingHour(timeText, tenantId, bucket) {
+  const legacy = parseTimeToHour(timeText);
+  if (!tenantId || !bucket || typeof timeText !== "string") return legacy;
+  const match = timeText.trim().match(/^(?:a\s+las\s+)?(\d{1,2}:\d{2})\s*(?:([ap])\.?\s*m\.?)?$/i);
+  if (!match) return legacy;
+  const precise = parseTimeToHour(match[1] + (match[2] ? match[2] + "m" : ""));
+  if (precise === legacy) return legacy;
+  return await getCapacityPolicy(prisma, tenantId, bucket) ? precise : legacy;
+}
+
 /**
  * Extrae únicamente fecha/hora que el cliente escribió en este turno. Evita
  * que una fecha u hora guardada en sesión prevalezca sobre una instrucción
@@ -384,7 +399,7 @@ const resolveVetScheduling = async ({
   console.log("[Scheduling] Using DB availability");
 
   const dateKey = parseDateToKey(dateText, referenceDate);
-  const hour = parseTimeToHour(timeText);
+  const hour = await parseSchedulingHour(timeText, tenantId, SERVICE_TYPES.VET);
 
   console.log("[scheduling] resolveVetScheduling:", {
     dateText,
@@ -458,6 +473,8 @@ const resolveVetScheduling = async ({
     requestedHour: hour,
     limit: 3,
     tenantId,
+    referenceDate,
+    excludeAppointmentId,
   });
 
   console.log("[Scheduling] Real alternatives found:", alternatives);
@@ -492,7 +509,7 @@ const resolveGroomingScheduling = async ({
   console.log("[Scheduling] Using DB availability (grooming)");
 
   const dateKey = parseDateToKey(dateText, referenceDate);
-  const hour = parseTimeToHour(timeText);
+  const hour = await parseSchedulingHour(timeText, tenantId, SERVICE_TYPES.GROOMING);
 
   if (!dateKey || hour === null || Number.isNaN(hour)) {
     return null;
@@ -556,6 +573,7 @@ const resolveGroomingScheduling = async ({
     reply:
       "No tenemos disponibilidad a esa hora 😔\n¿Te sirve otro día u horario?",
     step: awaitingStepConstant,
+    ...(tenantId && await getCapacityPolicy(prisma, tenantId, SERVICE_TYPES.GROOMING) ? { retryDateText: dateText } : {}),
   };
 };
 
@@ -565,6 +583,7 @@ module.exports = {
   resolveGroomingScheduling,
   parseDateToKey,
   parseTimeToHour,
+  parseSchedulingHour,
   extractExplicitSchedulingTerms,
   formatHourAmPm,
   formatRelativeDayLabel,

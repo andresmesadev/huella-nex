@@ -133,10 +133,11 @@ const handleQueryMedicalHistory = async (userId, session = {}, analysis = {}, us
 
 // ─── Grooming slot formatting ─────────────────────────────────────────────────
 
-const offerNextGroomingSlot = async (petName, referenceDate, tenantId, requestedDate) => {
+const offerNextGroomingSlot = async (petName, referenceDate, tenantId, requestedDate, excludeAppointmentId) => {
   const requestedKey = requestedDate && scheduling.parseDateToKey(requestedDate, referenceDate);
-  const daySlots = requestedKey ? await listAvailableSlotsForDate({ dateKey: requestedKey, referenceDate, tenantId, serviceType: SERVICE_TYPES.GROOMING }) : [];
-  const slot = daySlots.length ? { date: requestedKey, hour: daySlots[0] } : await findNextAvailableGroomingSlot({ referenceDate, tenantId });
+  const options = { referenceDate, tenantId, excludeAppointmentId };
+  const daySlots = requestedKey ? await listAvailableSlotsForDate({ ...options, dateKey: requestedKey, serviceType: SERVICE_TYPES.GROOMING }) : [];
+  const slot = daySlots.length ? { date: requestedKey, hour: daySlots[0] } : await findNextAvailableGroomingSlot(options);
 
   if (!slot) {
     return {
@@ -318,10 +319,10 @@ const buildRuleBasedReply = async (analysis, options = {}) => {
   const petChanged = analysis.pet_name && normalizeText(analysis.pet_name) !== normalizeText(session.pet_name || "");
   const freshTerms = scheduling.extractExplicitSchedulingTerms(userMessage, now);
   // Repeating the offered date/hour while accepting is not a new proposal.
-  const slotChanged = (freshTerms.dateText && scheduling.parseDateToKey(freshTerms.dateText, now) !== session.scheduling_date_key) ||
-    (freshTerms.timeText && scheduling.parseTimeToHour(freshTerms.timeText) !== Number(session.scheduling_hour));
-  if (petChanged || slotChanged || isAvailabilityQuestion(userMessage)) {
-    if ([STEPS.AWAITING_GROOMING_SLOT_CONFIRM, STEPS.AWAITING_DOMICILIO, STEPS.AWAITING_DOMICILIO_ADDRESS].includes(currentStep)) currentStep = null;
+  if ([STEPS.AWAITING_GROOMING_SLOT_CONFIRM, STEPS.AWAITING_DOMICILIO, STEPS.AWAITING_DOMICILIO_ADDRESS].includes(currentStep)) {
+    const slotChanged = (freshTerms.dateText && scheduling.parseDateToKey(freshTerms.dateText, now) !== session.scheduling_date_key) ||
+      (freshTerms.timeText && await scheduling.parseSchedulingHour(freshTerms.timeText, tenantId, SERVICE_TYPES.GROOMING) !== Number(session.scheduling_hour));
+    if (petChanged || slotChanged || isAvailabilityQuestion(userMessage)) currentStep = null;
   }
   if ([STEPS.AWAITING_GROOMING_SLOT_CONFIRM, STEPS.AWAITING_CONFIRMATION].includes(currentStep) &&
       /^no\s+(?:confirm\w*|acept\w*|autoriz\w*)\b/.test(normalizeText(userMessage))) {
@@ -340,7 +341,7 @@ const buildRuleBasedReply = async (analysis, options = {}) => {
         sessionPatch: {},
       };
     }
-    const nextSlot = await offerNextGroomingSlot(session.pet_name, now, tenantId);
+    const nextSlot = await offerNextGroomingSlot(session.pet_name, now, tenantId, null, session.reschedule_appointment_id);
     return nextSlot;
   }
 
@@ -520,14 +521,14 @@ const buildRuleBasedReply = async (analysis, options = {}) => {
             reply: `🐾 Mascota: ${petName}\n${requested.reply.replace(/¿Confirmamos la cita\?$/i, "").trim()} ¿Te queda bien ese turno?`,
           };
         } else {
-          const nextSlot = await offerNextGroomingSlot(petName, now, tenantId);
+          const nextSlot = await offerNextGroomingSlot(petName, now, tenantId, requested?.retryDateText, session.reschedule_appointment_id);
           slotResult = {
             ...nextSlot,
             reply: `Para peluquería asignamos los turnos en el orden disponible 🐾 ${requested?.reply || "No podemos reservar esa hora."}\n\n${nextSlot.reply}`,
           };
         }
       } else {
-        slotResult = await offerNextGroomingSlot(petName, now, tenantId, requestedTerms.dateText || date);
+        slotResult = await offerNextGroomingSlot(petName, now, tenantId, requestedTerms.dateText || date, session.reschedule_appointment_id);
       }
 
       if (groomSvc && slotResult.sessionPatch) {

@@ -29,6 +29,7 @@ function mapAppointmentRow(a) {
     id: a.id,
     userId: a.userId,
     date: a.date,
+    ...(a.capacityMinutes != null ? { capacityMinutes: a.capacityMinutes } : {}),
     status: a.status,
     serviceType: a.serviceType,
     petName: a.pet?.name ?? a.petName,

@@ -217,7 +217,7 @@ export default function OnboardingPage() {
                 setError(null); setErrorField(null); setForm(current => ({ ...current, activeModules: event.target.checked ? [...current.activeModules, id] : current.activeModules.filter(item => item !== id) }));
               }} /><Icon size={23} aria-hidden="true" />{label}
             </label>)}</div>
-            <p id="activities-hint" className={styles.hint} style={{ marginTop: 9 }}>Si tienes un centro o una clínica veterinaria, elige Veterinaria. Activa Pet shop si necesitas inventario. Puedes combinar actividades y ajustarlas después en Configuración.</p>
+            <p id="activities-hint" className={styles.hint} style={{ marginTop: 9 }}>Para centros y clínicas, elige Veterinaria. Marca también Pet shop si vendes productos o necesitas descontar insumos de cada atención, aunque no tengas tienda. Puedes cambiar las áreas en Administración.</p>
           </fieldset>
           {validName && <div className={styles.customize}>
             {showSlugEditor ? (

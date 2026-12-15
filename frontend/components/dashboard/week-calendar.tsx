@@ -16,7 +16,7 @@ import { previewMonthAppointments } from "@/lib/calendar-preview";
 import { useDashboardAccess } from "@/components/dashboard/dashboard-access-provider";
 import { NewAppointmentDialog } from "@/components/dashboard/new-appointment-dialog";
 import { filterOwnerAppointments } from "@/lib/contact-navigation";
-import { visibleAgendaAppointments } from "@/lib/agenda-display";
+import { occupiedHeight, professionalColumn, visibleAgendaAppointments } from "@/lib/agenda-display";
 
 // ── Constants ─────────────────────────────────────────────────
 
@@ -97,16 +97,17 @@ function ApptBlock({ appt, topPx, heightPx, lane, lanes, onClick }: {
   appt: TodayAppointment; topPx: number; heightPx: number; lane: number; lanes: number; onClick: () => void;
 }) {
   const bg = STATUS_BG[appt.status] ?? STATUS_BG.pending;
+  const occupancy = appt.capacityMinutes ? ` · ${appt.staffName ?? "Sin asignar"} · ${appt.capacityMinutes} min` : "";
   return (
     <button
       onClick={onClick}
       style={{ top: topPx, height: Math.max(heightPx, 32), left: `calc(${lane * 100 / lanes}% + 2px)`, width: `calc(${100 / lanes}% - 4px)` }}
-      aria-label={`${appt.petName}, propietario ${appt.clientName ?? appt.clientPhone}, servicio ${appt.serviceName ?? appt.serviceType}, ${formatStatus(appt.status)}`}
-      title={`${appt.petName} · ${appt.clientName ?? appt.clientPhone} · ${appt.serviceName ?? appt.serviceType} · ${formatStatus(appt.status)}`}
+      aria-label={`${appt.petName}, propietario ${appt.clientName ?? appt.clientPhone}, servicio ${appt.serviceName ?? appt.serviceType}, ${formatStatus(appt.status)}${occupancy}`}
+      title={`${appt.petName} · ${appt.clientName ?? appt.clientPhone} · ${appt.serviceName ?? appt.serviceType} · ${formatStatus(appt.status)}${occupancy}`}
       className={`absolute z-0 overflow-hidden rounded border-l-4 px-2 py-1 text-left text-xs leading-[13px] ${bg} hover:z-10 hover:shadow-md focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-teal-700 transition-shadow`}
     >
       <span className="block truncate font-semibold">
-        {getPetEmoji(appt.petType)} {appt.petName}
+        {getPetEmoji(appt.petType)} {appt.petName}{occupancy}
       </span>
       <span className="block truncate text-muted-foreground">{appt.clientName ?? appt.clientPhone}</span>
       <span className="block truncate font-medium text-slate-700">{appt.serviceName ?? appt.serviceType}</span>
@@ -117,7 +118,7 @@ function ApptBlock({ appt, topPx, heightPx, lane, lanes, onClick }: {
 // ── Time grid (shared by Day, Week, Scheduler) ────────────────
 
 function TimeGrid({
-  hourStart, hourEnd, columns, apptsByCol, onSelect, clock = "24h",
+  hourStart: start, hourEnd: end, columns, apptsByCol, onSelect, clock = "24h",
 }: {
   hourStart: number;
   hourEnd: number;
@@ -126,14 +127,23 @@ function TimeGrid({
   onSelect: (a: TodayAppointment) => void;
   clock?: ClockMode;
 }) {
-  // Each entry = one hour slot; last line is the container bottom border
+  // La última recepción puede terminar fuera del horario de apertura.
+  let hourStart = start, hourEnd = end, legacyOffset = 12;
+  for (const appt of Object.values(apptsByCol).flat()) {
+    if (!appt.capacityMinutes) continue;
+    legacyOffset = 0;
+    const at = parseTimeToFrac(appt.date);
+    if (!Number.isFinite(at)) continue;
+    hourStart = Math.min(hourStart, Math.floor(at));
+    hourEnd = Math.max(hourEnd, Math.min(24, Math.ceil(at + appt.capacityMinutes / 60)));
+  }
   const hours = Array.from({ length: hourEnd - hourStart }, (_, i) => hourStart + i);
   const gridH = hours.length * SLOT_H;
 
   function pos(appt: TodayAppointment) {
     const frac = parseTimeToFrac(appt.date);
-    const top = (frac - hourStart) * SLOT_H + 12; // +12 matches the pt-3 offset
-    return { top: isNaN(top) ? 12 : top, height: SLOT_H * 0.9 };
+    const top = (frac - hourStart) * SLOT_H + legacyOffset;
+    return { top: isNaN(top) ? 12 : top, height: occupiedHeight(appt.capacityMinutes, SLOT_H) };
   }
 
   function laidOutAppointments(appts: TodayAppointment[]) {
@@ -163,11 +173,17 @@ function TimeGrid({
     return positioned;
   }
 
+  const layouts = columns.map(column => laidOutAppointments(apptsByCol[column.id] ?? []));
+  const minWidths = layouts.map(entries => entries.reduce((width, item) =>
+    item.appt.capacityMinutes ? Math.max(width, item.lanes * 104) : width, columns.length === 1 ? 0 : 180));
+  const gridTemplateColumns = "3rem " + minWidths.map(width => `minmax(${width}px, 1fr)`).join(" ");
+  const minWidth = Math.max(columns.length === 1 ? 0 : 480, minWidths.reduce((sum, value) => sum + value, 48));
+
   return (
     <div role="region" aria-label="Calendario de citas" tabIndex={0} className="overflow-x-auto rounded-xl border border-border bg-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
-      <div style={{ minWidth: columns.length === 1 ? "100%" : Math.max(480, columns.length * 180 + 48) }}>
+      <div style={{ minWidth }}>
         {/* Column headers */}
-        <div className="grid border-b sticky top-0 bg-background z-10" style={{ gridTemplateColumns: `3rem repeat(${columns.length}, 1fr)` }}>
+        <div className="grid border-b sticky top-0 bg-background z-10" style={{ gridTemplateColumns }}>
           <div className="border-r" />
           {columns.map((col) => (
             <div key={col.id} className={`border-r last:border-r-0 py-3 px-2 text-center ${col.isHighlight ? "bg-primary/10 border-b-2 border-b-primary/50" : "border-b border-b-border"}`}>
@@ -184,7 +200,7 @@ function TimeGrid({
         </div>
 
         {/* Time grid — extra top padding so first label isn't clipped */}
-        <div className="relative grid pt-3" style={{ gridTemplateColumns: `3rem repeat(${columns.length}, 1fr)`, height: gridH + 12 }}>
+        <div className="relative grid pt-3" style={{ gridTemplateColumns, height: gridH + 12 }}>
           {/* Hour lines + labels (one per slot, label centered in slot) */}
           {hours.map((h) => (
             <div
@@ -206,14 +222,13 @@ function TimeGrid({
 
           {/* Day/Staff columns */}
           {columns.map((col, i) => {
-            const appts = apptsByCol[col.id] ?? [];
             return (
               <div
                 key={col.id}
                 className={`relative border-r last:border-r-0 ${col.isHighlight ? "bg-primary/[0.06]" : ""}`}
                 style={{ gridColumn: i + 2 }}
               >
-                {laidOutAppointments(appts).map(({ appt, top, height, lane, lanes }) => {
+                {layouts[i].map(({ appt, top, height, lane, lanes }) => {
                   return (
                     <ApptBlock key={appt.id} appt={appt} topPx={top} heightPx={height} lane={lane} lanes={lanes} onClick={() => onSelect(appt)} />
                   );
@@ -469,18 +484,17 @@ export function WeekCalendar({
   }
 
   // Scheduler: group by staff
-  const staffSet = new Map<string, string>(); // id → name
+  const staffSet = new Map<string, string>([["unassigned", "Sin asignar"]]);
   for (const a of appointments) {
-    const key = a.staffName ?? "Sin asignar";
-    staffSet.set(key, key);
+    staffSet.set(professionalColumn(a), a.staffName ?? "Sin asignar");
   }
-  const staffCols = ["Sin asignar", ...Array.from(staffSet.keys()).filter((k) => k !== "Sin asignar")];
+  const staffCols = Array.from(staffSet.keys());
 
   const byStaff: Record<string, TodayAppointment[]> = {};
   for (const col of staffCols) byStaff[col] = [];
   for (const a of appointments) {
     if (ymdOf(a.date) !== currentDay) continue;
-    const key = a.staffName ?? "Sin asignar";
+    const key = professionalColumn(a);
     byStaff[key]?.push(a);
   }
 
@@ -556,9 +570,9 @@ export function WeekCalendar({
   }];
 
   // Scheduler columns
-  const schedulerColumns = staffCols.map((name) => ({
-    id: name,
-    label: name,
+  const schedulerColumns = staffCols.map((id) => ({
+    id,
+    label: staffSet.get(id)!,
     isHighlight: false,
   }));
 
@@ -737,7 +751,7 @@ export function WeekCalendar({
               );
             })}
           </div>
-          {staffCols.length === 0 || (staffCols.length === 1 && staffCols[0] === "Sin asignar" && (byDay[currentDay]?.length ?? 0) === 0) ? (
+          {staffCols.length === 1 && (byDay[currentDay]?.length ?? 0) === 0 ? (
             <div className="rounded-xl border bg-background p-8 text-center text-sm text-muted-foreground">
               Sin citas asignadas para este día.
             </div>

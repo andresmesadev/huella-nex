@@ -34,3 +34,5 @@ Una fecha o estado en un ADR describe su aprobación. Para comprobar implementac
 
 - [ADR 030 — Precio diferido fuera de peluquería](030-precio-diferido-servicios-no-peluqueria.md): finalizar la atención sin tarifa y valorarla en Caja.
 - [ADR 031 — Cobro de cita por artículos](031-cobro-cita-por-articulos.md): vacunación por productos, con cargo de servicio opcional fuera de peluquería.
+- [ADR 036 — Capacidad por establecimiento, área y profesional](036-capacidad-agenda.md) · Implementación local con activación opcional por área.
+- [ADR 037 — Guía de configuración y margen de productos](037-guia-y-margen.md) · Indicadores de solo lectura y configuración asistida.

@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useTenant } from "@/lib/use-tenant";
 import { ReportActions } from "@/components/dashboard/pos/report-actions";
+import { MerchandiseReport } from "@/components/dashboard/pos/merchandise-report";
 import { reportComparisonText, reportDetailUrl, validReportDates, type ReportComparison, type ReportSelection } from "@/lib/pos-reports";
 import { ChevronLeft, ChevronRight, RotateCcw, ArrowUpRight, ArrowDownRight, Minus } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -77,6 +78,7 @@ export function ReportsView({ initial }: { initial?: ReportSelection }) {
         </div>
         <p className="text-sm text-muted-foreground">Antes de reservar profesionales: {reportMoney(data.difference.value)}. La base de caja no suma ingresos. La participación se lee de las comisiones guardadas; no confirma entregas de dinero ni concilia gastos manuales de nómina. El saldo no equivale al efectivo físico ni a la utilidad contable.</p>
         {data.professionals.length > 0 && <div className="rounded-xl border p-4"><h4 className="font-semibold">Desglose por profesional</h4><ul className="mt-2 divide-y text-sm">{data.professionals.map(row => <li key={row.staffId ?? 'unassigned'} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 py-3"><span className="[overflow-wrap:anywhere]">{row.name} · {row.count} servicios</span><strong className="text-right tabular-nums">{reportMoney(row.amount)}</strong></li>)}</ul></div>}
+        <MerchandiseReport data={data.merchandise} />
         <div className="rounded-xl bg-muted/60 p-4 text-sm"><p className="font-medium">Comparación: {reportRange(data.previousRangeStart, data.previousRangeEnd)}</p><p className="mt-1 text-muted-foreground">{reportComparisonText(data)}</p></div>
         <div className="grid gap-3 sm:grid-cols-3">
           {[{ label: "Citas vigentes", point: data.appointments, note: "Excluye canceladas y no asistidas" }, { label: "Clientes nuevos", point: data.newClients, note: "Registrados durante el período" }, { label: "Mascotas atendidas", point: data.petsAttended, note: "Mascotas distintas con expediente vinculado y cita completada" }].map(card => <div key={card.label} className="rounded-xl border p-4"><h4 className="text-sm font-medium">{card.label}</h4><p className="mt-2 text-2xl font-semibold tabular-nums">{card.point.value}</p><p className="mt-1 text-xs text-muted-foreground">{card.note}</p><Comparison metric={card.point} /></div>)}

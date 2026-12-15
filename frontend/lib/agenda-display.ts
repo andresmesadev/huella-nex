@@ -1,5 +1,15 @@
 export const AGENDA_PAGE_SIZE = 10;
 
+// Dos integrantes con el mismo nombre pueden atender a la vez.
+export function professionalColumn(appointment: { staffId?: string | null; staffName: string | null }) {
+  if (appointment.staffId) return "staff:" + appointment.staffId;
+  return appointment.staffName ? "name:" + appointment.staffName : "unassigned";
+}
+
+export function occupiedHeight(capacityMinutes: number | null | undefined, hourPixels: number) {
+  return capacityMinutes ? hourPixels * capacityMinutes / 60 : hourPixels * 0.9;
+}
+
 export function visibleAgendaAppointments<T extends { status: string }>(appointments: T[]): T[] {
   return appointments.filter(appointment => appointment.status !== "cancelled");
 }

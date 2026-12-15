@@ -101,14 +101,14 @@ async function listAgendaExceptions(tenantId, { from, to } = {}) {
   });
 }
 
-async function getAgendaExceptionForDate(tenantId, dateKey, serviceType) {
+async function getAgendaExceptionForDate(tenantId, dateKey, serviceType, db = prisma) {
   if (!tenantId || !isValidDateKey(dateKey)) return null;
   // Permite que pruebas legadas con un mock parcial de Prisma conserven el
   // comportamiento anterior a esta capacidad. En producción el cliente se
   // regenera y la migración se aplica antes de levantar el backend.
-  if (!prisma.agendaException?.findMany) return null;
+  if (!db.agendaException?.findMany) return null;
   const scope = serviceType === EXCEPTION_SCOPES.GROOMING ? EXCEPTION_SCOPES.GROOMING : EXCEPTION_SCOPES.VET;
-  const rows = await prisma.agendaException.findMany({
+  const rows = await db.agendaException.findMany({
     where: { tenantId, scope: { in: [scope, EXCEPTION_SCOPES.ALL] }, ...rangeWhere(dateKey, dateKey) },
     orderBy: [{ startDate: "desc" }, { createdAt: "desc" }],
   });
