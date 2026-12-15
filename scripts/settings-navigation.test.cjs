@@ -5,6 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const ts = require("../frontend/node_modules/typescript");
 const source = fs.readFileSync(path.join(__dirname, "../frontend/components/dashboard/settings-tabs.tsx"), "utf8");
+const stateSlots = { dirty: 2, saving: 3, pending: 4 };
 
 // Exercise the component's event boundary without relying on browser-specific
 // dialog suppression. Other sections are inert; the actual form is checked in Chrome.
@@ -17,7 +18,12 @@ function render({ dirty = false, saving = false } = {}) {
   class Element { closest() { return this.anchor; } }
   let index = 0;
   const react = {
-    useState(initial) { const slot = index++; return [slot === 1 ? dirty : slot === 2 ? saving : typeof initial === "function" ? initial() : initial, (value) => states.push({ slot, value })]; },
+    useState(initial) {
+      const slot = index++;
+      const value = slot === stateSlots.dirty ? dirty : slot === stateSlots.saving ? saving
+        : typeof initial === "function" ? initial() : initial;
+      return [value, next => states.push({ slot, value: next })];
+    },
     useCallback: (fn) => fn,
     useEffect: (fn) => { const cleanup = fn(); if (cleanup) cleanups.push(cleanup); },
   };
@@ -59,7 +65,7 @@ test("una pestaña con cambios solicita descarte sin cambiar la URL", () => {
   view.buttons.find((button) => button.props.id === "settings-tab-areas").props.onClick();
   assert.equal(view.writes.length, 0);
   assert.equal(view.revealed.length, 0);
-  assert.equal(view.states.find((state) => state.slot === 3).value.tab, "areas");
+  assert.equal(view.states.find((state) => state.slot === stateSlots.pending).value.tab, "areas");
 });
 
 test("cambiar de sección conserva el establecimiento y el resto de los parámetros", () => {
@@ -79,7 +85,7 @@ test("un enlace a otro módulo pide confirmación antes de perder el borrador", 
   let prevented = false, stopped = false;
   view.listeners.click({ target, button: 0, preventDefault: () => { prevented = true; }, stopPropagation: () => { stopped = true; } });
   assert(prevented && stopped);
-  assert.equal(view.states.find((state) => state.slot === 3).value.href, target.anchor.href);
+  assert.equal(view.states.find((state) => state.slot === stateSlots.pending).value.href, target.anchor.href);
   assert.equal(view.writes.length, 0);
 });
 

@@ -361,4 +361,5 @@ module.exports = async function simulate({ prisma, base, browser, password, outp
   assert.deepEqual(reviewFixture.blockedBrowserRequests, []);
   check('Cuatro sesiones aisladas, doce cruces de personal rechazados o ignorados, control intacto y cero llamadas de facturación.');
   persist('passed');
+  return businesses.map(({ tenant, kind }) => ({ tenantId: tenant.id, module: kind }));
 };

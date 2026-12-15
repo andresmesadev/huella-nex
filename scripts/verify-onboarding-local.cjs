@@ -103,7 +103,10 @@ async function main() {
     fs.mkdirSync(output, { recursive: true });
     browser = await chromium.launch({ headless: true, channel: process.env.MATEOS_BROWSER_CHANNEL || 'chrome' });
     if (fourBusinesses) {
-      await require('./simulate-four-businesses.cjs')({ prisma, base, browser, password, output, check, reviewFixture });
+      const businesses = await require('./simulate-four-businesses.cjs')({ prisma, base, browser, password, output, check, reviewFixture });
+      if (process.argv.includes('--protected-exit-drill')) {
+        await require('./verify-protected-handover-erasure.cjs')({ prisma, container, marker, businesses, output, check });
+      }
       console.log(`Four businesses: ${passed} passed, 0 failed. Disposable data only.`);
       return;
     }
