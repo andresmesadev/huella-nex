@@ -31,18 +31,19 @@ const read=(app,id,tenant='capacity-tenant')=>request(app).get('/read')
   .set('X-Internal-Token','capacity-test-only').set('X-Tenant-Id',tenant)
   .set('X-Staff-Id',id).set('X-Staff-Session-Version','1');
 
-test('quotes and status share reads while appointment writes stay independently bounded', async () => {
+test('status, operational reads and appointment writes have separate authenticated budgets', async () => {
   const app = build();
   const operator = (method, path, staff = 'capacity-a', tenant = 'capacity-tenant') =>
     request(app)[method](path)
       .set('X-Internal-Token', 'capacity-test-only').set('X-Tenant-Id', tenant)
       .set('X-Staff-Id', staff).set('X-Staff-Session-Version', '1');
-  for (let i = 0; i < 30; i++) {
-    await operator('get', '/service-status').expect(200);
+  for (let i = 0; i < 60; i++) {
     await operator('post', '/grooming/transport/quote').expect(200);
   }
   await operator('post', '/grooming/transport/quote/?refresh=1').expect(429).expect('Retry-After', /^\d+$/);
   await operator('get', '/read').expect(429);
+  for (let i = 0; i < 60; i++) await operator('get', '/service-status').expect(200);
+  await operator('get', '/service-status/?refresh=1').expect(429).expect('Retry-After', /^\d+$/);
   for (let i = 0; i < 30; i++) {
     await operator('put', `/appointments/${i}/transport`).expect(200);
     await operator('patch', `/appointments/${i}`).expect(200);

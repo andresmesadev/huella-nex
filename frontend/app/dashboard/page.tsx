@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { createHash } from "node:crypto";
 import { ROLE_NAMES } from "@/lib/dashboard-access";
 import { HomeWorkspace } from "@/components/dashboard/home/workspace";
 
@@ -18,6 +19,11 @@ type DashboardPageProps = {
 export default async function DashboardPage({ searchParams }: DashboardPageProps) {
   const { tenant, review } = await searchParams;
   const session = await auth();
+  const viewer = session?.user;
+  const statusTenant = viewer?.isSuperAdmin ? tenant ?? viewer.tenantId : viewer?.tenantId;
+  const viewerScope = viewer && createHash("sha256").update(JSON.stringify([
+    viewer.staffId, viewer.sessionVersion, viewer.email, viewer.isSuperAdmin,
+  ])).digest("hex");
   const headers = makeServerHeaders(session, tenant);
   const access = await getDashboardAccess(tenant);
   const now = new Date();
@@ -43,7 +49,7 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
       <Suspense fallback={<ListCardSkeleton titleWidth="w-40" />}>
         <HomeWorkspace access={access} headers={headers} tenant={tenant} date={date} review={review === "1"} />
       </Suspense>
-      {(session?.user?.isSuperAdmin ? tenant ?? session.user.tenantId : session?.user?.tenantId) && <ServiceStatusPanel key={tenant ?? session?.user?.tenantId} tenantId={(session?.user?.isSuperAdmin ? tenant ?? session.user.tenantId : session?.user?.tenantId)!} />}
+      {statusTenant && viewerScope && <ServiceStatusPanel tenantId={statusTenant} viewerScope={viewerScope} />}
 
     </div>
   );

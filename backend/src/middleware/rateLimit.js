@@ -1,6 +1,7 @@
 const rateLimit = require("express-rate-limit");
 const { ipKeyGenerator } = require("express-rate-limit");
 const { createHash } = require("node:crypto");
+const logger = require("../lib/logger");
 
 const rateLimitMessage = "Demasiadas solicitudes, intenta más tarde";
 
@@ -28,7 +29,9 @@ const dashboardKey = (req) => {
   // Only the authenticated actor gets separate budgets. Never key by a
   // caller-supplied category, appointment ID or arbitrary request path.
   if (req.method === "GET" || req.method === "HEAD") {
-    return identity + (/^\/access\/?$/i.test(req.path) ? ":access" : ":reads");
+    if (/^\/access\/?$/i.test(req.path)) return identity + ":access";
+    if (/^\/service-status\/?$/i.test(req.path)) return identity + ":service-status";
+    return identity + ":reads";
   }
   // The quote takes a draft in the POST body but does not persist it.
   if (req.method === "POST" && /^\/grooming\/transport\/quote\/?$/i.test(req.path)) {
@@ -36,13 +39,20 @@ const dashboardKey = (req) => {
   }
   return identity + ":writes";
 };
-function dashboardLimitReached(_req, res) {
+const dashboardLimitReached = (limiter) => (req, res) => {
+  if (req.rateLimit?.used === req.rateLimit?.limit + 1) {
+    logger.warn("Dashboard rate limit reached", {
+      limiter,
+      operation: /^(?:\/service-status\/?|\/api\/dashboard\/service-status\/?)$/i.test(req.path)
+        ? "service-status" : "dashboard",
+    });
+  }
   const seconds = Number(res.getHeader("Retry-After"));
   const error = Number.isInteger(seconds) && seconds > 0
     ? `Demasiadas solicitudes. Vuelve a intentarlo en ${seconds} s.`
     : rateLimitMessage;
   res.status(429).json({ error });
-}
+};
 
 const createDashboardRateLimits = () => ({
   // Choosing the ingress ceiling never grants access; resolveTenant still
@@ -52,12 +62,12 @@ const createDashboardRateLimits = () => ({
     limit: req => typeof process.env.INTERNAL_API_SECRET === "string" && process.env.INTERNAL_API_SECRET &&
       req.headers["x-internal-token"] === process.env.INTERNAL_API_SECRET ? 300 : 60,
     standardHeaders: true, legacyHeaders: false,
-    handler: dashboardLimitReached,
+    handler: dashboardLimitReached("ingress"),
   }),
   dashboardRateLimit: rateLimit({
     windowMs: 60 * 1000, limit: 60, keyGenerator: dashboardKey,
     standardHeaders: true, legacyHeaders: false,
-    handler: dashboardLimitReached,
+    handler: dashboardLimitReached("actor"),
   }),
 });
 const { dashboardProxyRateLimit, dashboardRateLimit } = createDashboardRateLimits();

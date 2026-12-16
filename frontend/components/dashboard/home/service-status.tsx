@@ -2,48 +2,48 @@
 import { useEffect, useState } from 'react';
 import { Activity, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { proxyUrl } from '@/lib/api';
-import { retryDelay } from '@/lib/dashboard-polling';
-import { parseServiceStatus, SERVICE_STATES, type ServiceStatus } from '@/lib/service-status';
+import { SERVICE_STATES, type ServiceStatus } from '@/lib/service-status';
+import { readServiceStatus } from '@/lib/service-status-reader';
 
-export function ServiceStatusPanel({ tenantId }: { tenantId: string }) {
-  return <TenantServiceStatus key={tenantId} tenantId={tenantId} />;
+export function ServiceStatusPanel({ tenantId, viewerScope }: { tenantId: string; viewerScope: string }) {
+  return <TenantServiceStatus key={JSON.stringify([tenantId, viewerScope])} tenantId={tenantId} viewerScope={viewerScope} />;
 }
 
-function TenantServiceStatus({ tenantId }: { tenantId: string }) {
+function TenantServiceStatus({ tenantId, viewerScope }: { tenantId: string; viewerScope: string }) {
   const [result, setResult] = useState<ServiceStatus | null>(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [limited, setLimited] = useState<"waiting" | "ready" | null>(null);
   useEffect(() => {
-    const controller = new AbortController();
     let cooldown: ReturnType<typeof setTimeout>;
-    const timeout = setTimeout(() => controller.abort(), 10000);
+    function waitUntil(retryAt: number) {
+      const remaining = retryAt - Date.now();
+      if (remaining <= 0) setLimited("ready");
+      else cooldown = setTimeout(() => waitUntil(retryAt), Math.min(remaining, 2_147_483_647));
+    }
     async function load() {
       try {
-        const response = await fetch(proxyUrl(`/api/dashboard/service-status?tenantId=${encodeURIComponent(tenantId)}`), { cache: 'no-store', signal: controller.signal });
+        const outcome = await readServiceStatus(tenantId, viewerScope);
         if (disposed) return;
-        if (response.status === 429) {
+        if ("retryAt" in outcome) {
           setLimited("waiting");
-          cooldown = setTimeout(() => setLimited("ready"), retryDelay(response.headers.get('Retry-After')));
+          waitUntil(outcome.retryAt);
           return;
         }
-        if (!response.ok) throw new Error('Status unavailable');
-        const data = parseServiceStatus(await response.json(), tenantId);
-        if (!controller.signal.aborted) setResult(data);
+        setResult(outcome.status);
       } catch {
         if (!disposed) setError(true);
-      } finally { clearTimeout(timeout); }
+      }
     }
     let disposed = false;
     void load();
-    return () => { disposed = true; clearTimeout(timeout); clearTimeout(cooldown); controller.abort(); };
-  }, [tenantId, attempt]);
-  const loading = !result && !error && limited !== "ready";
+    return () => { disposed = true; clearTimeout(cooldown); };
+  }, [tenantId, viewerScope, attempt]);
+  const loading = !result && !error && !limited;
   return <section aria-labelledby="service-status-heading" className="rounded-2xl border border-border bg-card p-4 sm:p-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h2 id="service-status-heading" className="flex items-center gap-2 font-semibold"><Activity className="size-5 text-primary" aria-hidden="true" />Estado del servicio</h2>
-      <Button variant="outline" className="min-h-11" disabled={loading} onClick={() => { setLimited(null); setResult(null); setError(false); setAttempt(n => n + 1); }}><RefreshCw className="mr-2 size-4" aria-hidden="true" />Actualizar estado</Button>
+      <Button variant="outline" className="min-h-11" disabled={loading || limited === "waiting"} onClick={() => { setLimited(null); setResult(null); setError(false); setAttempt(n => n + 1); }}><RefreshCw className="mr-2 size-4" aria-hidden="true" />Actualizar estado</Button>
     </div>
     <div aria-live="polite">
       {limited ? <p role="status" className="mt-3 text-sm text-muted-foreground">Límite temporal de consultas. {limited === "waiting" ? "Espera a que se habilite el botón para volver a consultar." : "Ya puedes actualizar el estado."}</p> : loading ? <p role="status" className="mt-3 text-sm text-muted-foreground">Consultando el estado de este negocio…</p> : error ?

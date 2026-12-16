@@ -18,3 +18,51 @@ test('wording distinguishes configuration and limited observation from guarantee
   assert.match(SERVICE_STATES.ai.unverified[1], /No se ha comprobado/);
   assert.match(SERVICE_STATES.ai.degraded[1], /atención manual/);
 });
+
+function readerFixture(fetch) {
+  let now = 0;
+  const deps = {
+    './api': { proxyUrl: url => url },
+    './dashboard-polling': { retryDelay: header => Number(header) * 1000 },
+    './service-status': { parseServiceStatus },
+  };
+  const reader = { exports: {}, require: name => deps[name], fetch, AbortSignal, URLSearchParams, Date: { now: () => now } };
+  const source = fs.readFileSync('frontend/lib/service-status-reader.ts', 'utf8');
+  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, reader);
+  return { read: reader.exports.readServiceStatus, advance: ms => { now += ms; } };
+}
+
+test('coalesces simultaneous reads and reuses a fresh response only for the same viewer and tenant', async () => {
+  let calls = 0;
+  const { read, advance } = readerFixture(async url => {
+    calls++;
+    const tenantId = new URL(url, 'https://fixture.invalid').searchParams.get('tenantId');
+    return { status: 200, ok: true, json: async () => ({ ...valid, tenantId }) };
+  });
+  await Promise.all([read('own', 'viewer'), read('own', 'viewer')]);
+  await read('own', 'viewer');
+  assert.equal(calls, 1);
+  await read('own', 'other-viewer');
+  await read('another', 'viewer');
+  assert.equal(calls, 3);
+  advance(15_000);
+  await read('own', 'viewer');
+  assert.equal(calls, 4);
+});
+
+test('keeps a shared Retry-After deadline and makes no automatic retry', async () => {
+  let calls = 0;
+  const { read, advance } = readerFixture(async () => {
+    calls++;
+    if (calls === 1) return { status: 429, headers: new Headers({ 'Retry-After': '10' }) };
+    return { status: 200, ok: true, json: async () => valid };
+  });
+  assert.equal((await read('own', 'viewer')).retryAt, 10_000);
+  advance(9_999);
+  assert.equal((await read('own', 'viewer')).retryAt, 10_000);
+  assert.equal(calls, 1);
+  advance(1);
+  assert.equal(calls, 1);
+  assert.equal((await read('own', 'viewer')).status, valid);
+  assert.equal(calls, 2);
+});
