@@ -47,7 +47,7 @@ app.use(
       if (!origin || ALLOWED_ORIGINS.includes(origin)) {
         callback(null, true);
       } else {
-        callback(new Error(`CORS: origen no permitido — ${origin}`));
+        callback(Object.assign(new Error("Origen no permitido"), { statusCode: 403 }));
       }
     },
     credentials: true,
