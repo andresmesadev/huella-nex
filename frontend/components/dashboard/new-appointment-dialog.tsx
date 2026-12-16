@@ -66,7 +66,7 @@ function NewAppointmentContent({
   const [dateKey, setDateKey] = useState(initialDate);
   const [hour, setHour] = useState("");
   const [slotVersion, setSlotVersion] = useState(0);
-  const [slotResult, setSlotResult] = useState<{ key: string; slots: number[]; error: string | null } | null>(null);
+  const [slotResult, setSlotResult] = useState<{ key: string; slots: number[]; error: string | null; showCapacityHint?: boolean } | null>(null);
   const [loadingClient, setLoadingClient] = useState(Boolean(initialClientId || initialPetId));
   const [loadingServices, setLoadingServices] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -78,6 +78,7 @@ function NewAppointmentContent({
   const slotKey = `${tenant ?? ""}:${serviceId}:${effectiveStaffId}:${dateKey}:${slotVersion}`;
   const currentSlots = slotResult?.key === slotKey ? slotResult : null;
   const availableHours = currentSlots?.slots ?? [];
+  const showCapacityHint = currentSlots?.showCapacityHint === true;
   const loadingSlots = Boolean(serviceId && dateKey && !currentSlots);
   const grooming = (services.find(service => service.id === serviceId)?.bookingCategory ?? services.find(service => service.id === serviceId)?.category) === "grooming";
   const transportMode = pets.find(pet => pet.id === petId)?.defaultGroomingTransportMode;
@@ -181,7 +182,7 @@ function NewAppointmentContent({
       cache: "no-store", signal: controller.signal,
     })
       .then(async (res) => {
-        const payload = await res.json().catch(() => ({})) as { slots?: number[]; capacityEnabled?: boolean; error?: string };
+        const payload = await res.json().catch(() => ({})) as { slots?: number[]; capacityEnabled?: boolean; showCapacityHint?: boolean; error?: string };
         if (!res.ok) throw new Error(payload.error ?? "No se pudieron consultar los horarios");
         return payload;
       })
@@ -190,7 +191,7 @@ function NewAppointmentContent({
           const slots = Array.isArray(payload.slots) ? payload.slots : [];
           // Con capacidad activa el servidor asigna al profesional al confirmar.
           setCapacityServiceId(payload.capacityEnabled ? serviceId : null);
-          setSlotResult({ key: slotKey, slots, error: null });
+          setSlotResult({ key: slotKey, slots, error: null, showCapacityHint: payload.showCapacityHint === true });
           setHour(current => current && !slots.includes(Number(current)) ? "" : current);
         }
       })
@@ -363,7 +364,7 @@ function NewAppointmentContent({
               </div>
               <div className="min-w-0 space-y-1.5">
                 <label htmlFor="appointment-hour" className="text-sm font-semibold">Hora de Colombia</label>
-                <select id="appointment-hour" className={fieldClass} value={hour} {...feedback.fieldProps("appointment-hour")} onChange={(event) => { feedback.clearField("appointment-hour"); setHour(event.target.value); }} disabled={!serviceId || loadingSlots || Boolean(currentSlots?.error) || availableHours.length === 0} required>
+                <select id="appointment-hour" className={fieldClass} value={hour} {...feedback.fieldProps("appointment-hour", showCapacityHint)} onChange={(event) => { feedback.clearField("appointment-hour"); setHour(event.target.value); }} disabled={!serviceId || loadingSlots || Boolean(currentSlots?.error) || availableHours.length === 0} required>
                   <option value="">{loadingSlots ? "Consultando horarios…" : "Selecciona una hora"}</option>
                   {availableHours.map((value) => <option key={value} value={value}>{hourLabel(value)}</option>)}
                 </select>
@@ -372,9 +373,18 @@ function NewAppointmentContent({
             </div>
             <div aria-live="polite" className="text-xs text-muted-foreground">
               {currentSlots?.error ? <span className="text-red-700">{currentSlots.error} <button type="button" className="font-semibold underline" onClick={() => setSlotVersion((version) => version + 1)}>Reintentar</button></span>
-                : serviceId && dateKey && !loadingSlots && availableHours.length === 0 ? "No hay turnos disponibles ese día. Prueba otra fecha."
+                : showCapacityHint ? (
+                  <p id="appointment-hour-hint">
+                    {availableHours.length === 0
+                      ? "No hay horarios disponibles para esta atención. Prueba otro profesional o fecha."
+                      : "Solo se muestran las horas con cupo para toda la atención. Si falta la que buscas, elige otra hora o cambia el profesional o la fecha."}
+                  </p>
+                ) : serviceId && dateKey && !loadingSlots && availableHours.length === 0 ? "No hay turnos disponibles ese día. Prueba otra fecha."
                   : "Disponibilidad según el área o el horario habitual. Si eliges una hora pasada de hoy, se registra como llegada."}
             </div>
+            {showCapacityHint && availableHours.length > 0 && (
+              <p className="mt-1 text-xs text-muted-foreground">Si eliges una hora pasada de hoy, se registra como llegada.</p>
+            )}
             </FormSection>
             {needsTransportAddress && <FormSection title="Dirección del domicilio" className="space-y-3 rounded-none border-0 p-0 [&_legend]:mb-3 [&_legend]:px-0">
               <p className="text-sm text-muted-foreground">{transportLabels[transportMode!]} · Confirma la dirección para esta cita.</p>

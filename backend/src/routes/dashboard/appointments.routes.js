@@ -358,7 +358,10 @@ router.get("/appointments/available-slots", async (req, res) => {
 
     const service = await prisma.service.findFirst({
       where: { id: serviceId, tenantId, active: true },
-      include: { category: { select: { name: true } } },
+      include: {
+        category: { select: { name: true } },
+        tenant: { select: { plan: true } },
+      },
     });
     if (!service) return res.status(404).json({ error: "Servicio no encontrado en este establecimiento" });
     if (req.access && !moduleAllowsAppointment(req.access, service)) return res.status(403).json({ error: "El módulo de este servicio está desactivado" });
@@ -374,7 +377,12 @@ router.get("/appointments/available-slots", async (req, res) => {
       for (const hour of slots) if (!await assignmentReason(prisma, { staffId, tenantId, service, date: buildAppointmentDateTime(dateKey, hour) })) available.push(hour);
       slots = available;
     }
-    return res.json({ slots, ...(capacityEnabled ? { capacityEnabled } : {}) });
+    const showCapacityHint = capacityEnabled && ["basic", "pro"].includes(service.tenant?.plan);
+    return res.json({
+      slots,
+      ...(capacityEnabled ? { capacityEnabled } : {}),
+      ...(showCapacityHint ? { showCapacityHint } : {}),
+    });
   } catch (error) {
     if (error.code === 'STAFF_UNAVAILABLE') return res.status(error.status).json({ error: error.message });
     console.error("[Dashboard] Available slots error:", error);
