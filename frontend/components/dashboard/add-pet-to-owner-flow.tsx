@@ -36,15 +36,15 @@ type Props = {
 
 type Step = "search" | "found" | "not-found";
 
-function AddPetContent({ onOpenChange, onCreated, onNewOwner }: Props & { onNewOwner: () => void }) {
+function AddPetContent({ onOpenChange, onCreated, onNewOwner, initialOwner }: Props & { onNewOwner: () => void; initialOwner: Owner | null }) {
   const { toast } = useToast();
   const tenant = useTenant();
   const access = useDashboardAccess();
 
-  const [step, setStep] = useState<Step>("search");
+  const [step, setStep] = useState<Step>(initialOwner ? "found" : "search");
   const [phoneQuery, setPhoneQuery] = useState("");
   const [searching, setSearching] = useState(false);
-  const [owner, setOwner] = useState<Owner | null>(null);
+  const [owner, setOwner] = useState<Owner | null>(initialOwner);
   const [matches, setMatches] = useState<Owner[]>([]);
 
   // Pet form state
@@ -198,10 +198,16 @@ function AddPetContent({ onOpenChange, onCreated, onNewOwner }: Props & { onNewO
 
 export function AddPetToOwnerFlow(props: Props) {
   const [newOwnerOpen, setNewOwnerOpen] = useState(false);
+  const [existingOwner, setExistingOwner] = useState<Owner | null>(null);
+  function changeOpen(open: boolean) {
+    if (!open) setExistingOwner(null);
+    props.onOpenChange(open);
+  }
   return <>
-    <ProtectedDialog open={props.open} onOpenChange={props.onOpenChange}>
-      {props.open && <AddPetContent {...props} onNewOwner={() => { props.onOpenChange(false); setNewOwnerOpen(true); }} />}
+    <ProtectedDialog open={props.open} onOpenChange={changeOpen}>
+      {props.open && <AddPetContent {...props} initialOwner={existingOwner} onOpenChange={changeOpen} onNewOwner={() => { changeOpen(false); setNewOwnerOpen(true); }} />}
     </ProtectedDialog>
-    <NewOwnerPetsSheet open={newOwnerOpen} onOpenChange={setNewOwnerOpen} onCreated={() => props.onCreated()} />
+    <NewOwnerPetsSheet open={newOwnerOpen} onOpenChange={setNewOwnerOpen} onCreated={() => props.onCreated()}
+      onSelectExisting={owner => { setExistingOwner(owner); props.onOpenChange(true); }} />
   </>;
 }

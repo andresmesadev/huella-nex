@@ -1,6 +1,6 @@
 const express = require('express');
 const request = require('supertest');
-jest.mock('../../lib/prisma', () => ({ $transaction: jest.fn() }));
+jest.mock('../../lib/prisma', () => ({ $transaction: jest.fn(), user: { findFirst: jest.fn() } }));
 jest.mock('../../services/dashboard-client.service', () => ({}));
 jest.mock('../../services/next-action.service', () => ({}));
 jest.mock('../../services/dashboard-reactivation.service', () => ({}));
@@ -63,4 +63,32 @@ test('a basic operator can still create a pet with pending prices and handling a
   ]));
   expect(response.status).toBe(201);
   expect(tx.pet.create.mock.calls[0][0].data).toMatchObject({ operationalAlerts: 'Cuidado de prueba', defaultGroomingPrice: null, defaultGroomingTransportPrice: null });
+});
+
+test('offers only the matching active owner in the authenticated establishment on a phone conflict', async () => {
+  const duplicate = Object.assign(new Error('duplicate'), { code: 'P2002' });
+  tx.user.create.mockRejectedValueOnce(duplicate);
+  prisma.user.findFirst.mockResolvedValueOnce({ id: 'existing', name: 'Ana', phone: '00000000001' });
+  const response = await request(app).post('/clients/with-pets').send({
+    ...body([{ name: 'Luna', type: 'cat' }]), phone: '000 000 00001',
+  });
+  expect(response.status).toBe(409);
+  expect(response.body).toEqual({
+    code: 'OWNER_PHONE_CONFLICT', error: 'Ya existe un cliente con ese teléfono',
+    existingOwner: { id: 'existing', name: 'Ana', phone: '00000000001' },
+  });
+  expect(prisma.user.findFirst).toHaveBeenCalledWith({
+    where: { tenantId: 'clinic-a', phone: '00000000001', archivedAt: null },
+    select: { id: true, name: true, phone: true },
+  });
+  expect(tx.pet.create).not.toHaveBeenCalled();
+});
+
+test('a phone conflict without an active match does not offer a client', async () => {
+  tx.user.create.mockRejectedValueOnce(Object.assign(new Error('duplicate'), { code: 'P2002' }));
+  prisma.user.findFirst.mockResolvedValueOnce(null);
+  const response = await request(app).post('/clients/with-pets').send(body([{ name: 'Luna', type: 'cat' }]));
+  expect(response.status).toBe(409);
+  expect(response.body.existingOwner).toBeUndefined();
+  expect(tx.pet.create).not.toHaveBeenCalled();
 });

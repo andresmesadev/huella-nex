@@ -357,6 +357,7 @@ export function ClientsTable() {
         open={newOpen}
         onOpenChange={setNewOpen}
         onCreated={() => setVersion((v) => v + 1)}
+        onSelectExisting={owner => { setSelectedId(owner.id); setInitialEdit(false); setSheetOpen(true); }}
       />
     </>
   );

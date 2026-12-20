@@ -8,15 +8,15 @@ const code = ts.transpileModule(fs.readFileSync("frontend/lib/dashboard-polling.
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 
-function setup(t) {
+function setup(t, respond = () => new Response(null, { status: 429, headers: { "Retry-After": "3" } })) {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
   const document = new EventTarget();
   const requests = [];
   const context = {
-    exports: {}, document, Date, setTimeout, clearTimeout,
+    exports: {}, document, Date, setTimeout, clearTimeout, AbortSignal,
     fetch: async (url) => {
       requests.push([url, Date.now()]);
-      return new Response(null, { status: 429, headers: { "Retry-After": "3" } });
+      return respond(url);
     },
   };
   vm.runInNewContext(code, context);
@@ -86,4 +86,40 @@ test("a new filter cancels the previous lookup but keeps its cooldown", async t 
   await advance(3000);
   assert.equal((await current).status, 429);
   assert.deepEqual(requests, [["/old", 0], ["/new", 3000], ["/new", 6000]]);
+});
+
+test("repeated calendar lookups share a request and short cache while fresh slots are never cached", async t => {
+  const { createAgendaReader, advance, requests } = setup(t, url => Response.json({ url }));
+  const read = createAgendaReader();
+  const signal = new AbortController().signal;
+  const url = "/clients?tenantId=one&search=fixture";
+  const responses = await Promise.all([read(url, signal, 15_000), read(url, signal, 15_000)]);
+  for (const response of responses) assert.deepEqual(await response.json(), { url });
+  assert.equal(requests.length, 1);
+  await read(url, signal, 15_000);
+  await read("/clients?tenantId=two&search=fixture", signal, 15_000);
+  assert.equal(requests.length, 2);
+  await advance(15_001);
+  await read(url, signal, 15_000);
+  await read("/available-slots", signal);
+  await read("/available-slots", signal);
+  assert.equal(requests.length, 5);
+});
+
+test("a rate limited search pauses other calendar reads without retrying a cancelled search", async t => {
+  const { createAgendaReader, advance, requests } = setup(t, url => url === "/clients"
+    ? new Response(null, { status: 429, headers: { "Retry-After": "3" } })
+    : Response.json([]));
+  const read = createAgendaReader();
+  const cancelled = new AbortController();
+  const lookup = read("/clients", cancelled.signal, 15_000);
+  await advance(0);
+  cancelled.abort();
+  await assert.rejects(lookup, { name: "AbortError" });
+  const services = read("/services", new AbortController().signal, 15_000);
+  await advance(2999);
+  assert.deepEqual(requests, [["/clients", 0]]);
+  await advance(1);
+  assert.equal((await services).status, 200);
+  assert.deepEqual(requests, [["/clients", 0], ["/services", 3000]]);
 });

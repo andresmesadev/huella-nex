@@ -447,13 +447,14 @@ router.post("/clients", async (req, res) => {
 // Crear propietario + mascotas en una transacción atómica.
 // Debe estar antes de /:id para que Express no lo capture como parámetro.
 router.post("/clients/with-pets", async (req, res) => {
+  const { tenantId } = req.tenant;
+  const { name, phone, phoneAlt, email, address, neighborhood, notes, pets } = req.body ?? {};
+  const cleanPhone = typeof phone === "string" ? phone.replace(/\s+/g, "").trim() : "";
+  let ownerConflict = false;
   try {
-    const { tenantId } = req.tenant;
-    const { name, phone, phoneAlt, email, address, neighborhood, notes, pets } = req.body ?? {};
     if (!validNeighborhood(neighborhood)) return res.status(400).json({ error: 'El barrio debe ser un texto de hasta 200 caracteres.' });
     if (req.access && !req.access.capabilities.administration && notes) return res.status(403).json({ error: "Tu perfil puede registrar datos de contacto y alertas de manejo de la mascota." });
 
-    const cleanPhone = typeof phone === "string" ? phone.replace(/\s+/g, "").trim() : "";
     const cleanPhoneAlt = typeof phoneAlt === "string" ? phoneAlt.replace(/\s+/g, "").trim() : "";
     const cleanName = typeof name === "string" ? name.trim() : "";
 
@@ -497,6 +498,9 @@ router.post("/clients/with-pets", async (req, res) => {
           email: email?.trim() || null,
         },
         select: { id: true, name: true, phone: true },
+      }).catch(error => {
+        ownerConflict = error.code === "P2002";
+        throw error;
       });
 
       const createdPets = await Promise.all(
@@ -525,8 +529,18 @@ router.post("/clients/with-pets", async (req, res) => {
 
     res.status(201).json(result);
   } catch (error) {
-    if (error.code === "P2002") {
-      return res.status(409).json({ error: "Ya existe un cliente con ese teléfono" });
+    if (ownerConflict) {
+      // The write rolled back. An exact, tenant-scoped lookup avoids disclosing
+      // other owners or offering an archived owner for a new appointment.
+      const existingOwner = tenantId ? await prisma.user.findFirst({
+        where: { tenantId, phone: cleanPhone, ...activeClient },
+        select: { id: true, name: true, phone: true },
+      }).catch(() => null) : null;
+      return res.status(409).json({
+        code: "OWNER_PHONE_CONFLICT",
+        error: "Ya existe un cliente con ese teléfono",
+        ...(existingOwner ? { existingOwner } : {}),
+      });
     }
     console.error("[Dashboard] Create client+pets error:", error);
     res.status(500).json({ error: ERRORS.INTERNAL });

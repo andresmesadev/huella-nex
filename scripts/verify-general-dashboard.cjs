@@ -14,6 +14,7 @@ const directory = path.join(__dirname, '../.cache/general-dashboard');
 let modules = ['veterinary', 'grooming', 'retail'], calls = [], failRegistration = false, showCases = true, failSearch = false, failSend = false, denyContacts = false, sendGate = null, failedEndpoint = null;
 const feedbackMode = process.argv.includes('--feedback-only');
 const formsMode = process.argv.includes('--forms-only');
+const duplicateOwnerMode = process.argv.includes('--duplicate-owner-only');
 const inventoryFormsMode = process.argv.includes('--inventory-forms-only');
 const secondaryFormsMode = process.argv.includes('--secondary-forms-only');
 let secondaryGate = null, secondaryFailure = 0;
@@ -68,6 +69,10 @@ const backend = http.createServer(async (req, res) => {
     return send(storedOperations.get(req.headers['idempotency-key']) || {id:'movement-created',...body},201);
   }
   if (req.method === 'POST' && url.pathname.endsWith('/clients/with-pets')) {
+    if (duplicateOwnerMode && body.phone === owner.phone) {
+      return send({ error: 'Ya existe un cliente con ese teléfono', code: 'OWNER_PHONE_CONFLICT',
+        existingOwner: { id: owner.id, name: owner.name, phone: owner.phone } }, 409);
+    }
     if (registrationGate) await registrationGate;
     if (failRegistration) return send({ error: 'No se pudo guardar el registro de prueba. Reintenta.' }, 503);
     if (body.phone === 'duplicate') return send({ error: 'Ya existe un cliente con ese teléfono.' }, 409);
@@ -171,6 +176,33 @@ const backend = http.createServer(async (req, res) => {
  try{
   for(let i=0;i<60;i++){try{if((await fetch(origin+'/login')).ok)break}catch{}await new Promise(r=>setTimeout(r,250))}
   browser=await chromium.launch({channel:'chrome',headless:true});
+  if (duplicateOwnerMode) {
+    const {context,page}=await login('admin',768);
+    await go(page,'calendar?new=1');
+    await page.getByRole('button',{name:'Nuevo cliente y mascota'}).click();
+    await page.locator('#op-name').fill('Borrador ficticio');
+    await page.locator('#op-phone').fill(owner.phone);
+    const petDraft = page.locator('input[id^="pet-name-"]');
+    await petDraft.fill('Mascota sin guardar');
+    await page.getByRole('button',{name:'Crear propietario y mascotas'}).click();
+    const select = page.getByRole('button',{name:'Seleccionar cliente existente'});
+    await select.waitFor();
+    assert.equal(await petDraft.inputValue(),'Mascota sin guardar');
+    assert.equal(await page.locator('#op-phone').getAttribute('aria-invalid'),'true');
+    await page.waitForFunction(() => document.activeElement?.id === 'op-phone');
+    await page.keyboard.press('Tab');
+    assert(await select.evaluate(button => document.activeElement === button));
+    await select.press('Enter');
+    await page.locator('#appointment-pet option[value="pet-existing"]').waitFor({state:'attached'});
+    assert.equal(await page.locator('#appointment-client').inputValue(),owner.name);
+    assert.equal(await page.locator('#appointment-pet').inputValue(),'pet-existing');
+    assert.equal(calls.filter(x=>x.method==='POST' && x.path.endsWith('/clients/with-pets')).length,1);
+    assert.equal(calls.filter(x=>x.method==='POST' && (x.path.endsWith('/pets') || x.path.endsWith('/appointments'))).length,0);
+    assert.deepEqual(errors,[]);
+    await context.close();
+    console.log('PASS: duplicate contact selection by keyboard returns to the appointment with the existing pet and no extra writes.');
+    return;
+  }
   if (feedbackMode || formsMode || inventoryFormsMode || secondaryFormsMode) {
     const controls = {
       registration: value => { failRegistration = value; }, pet: value => { failPet = value; },
