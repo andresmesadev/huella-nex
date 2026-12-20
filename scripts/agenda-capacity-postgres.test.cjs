@@ -35,7 +35,7 @@ const at = (minute) => new Date(Date.parse(dateKey + 'T09:00:00-05:00') + minute
 const minutesFromOpening = hour => Math.round((hour - 9) * 60);
 
 async function fixture(t, { area = 'vet', count = 1, limit = count, duration = 60,
-  individual = 1, legacy = false, pets = 6, modules, role = 'admin' } = {}) {
+  individual = 1, legacy = false, pets = 6, modules, role = 'admin', plan = 'free' } = {}) {
   const tenantId = randomUUID();
   const module = area === 'vet' ? 'veterinary' : 'grooming';
   const staff = Array.from({ length: count }, () => randomUUID()).sort();
@@ -43,7 +43,7 @@ async function fixture(t, { area = 'vet', count = 1, limit = count, duration = 6
     staffLimits: individual === 1 ? {} : { [staff[0]]: individual } };
   const marker = 'agenda-test-' + tenantId;
   await db.tenant.create({ data: {
-    id: tenantId, slug: marker, phone: marker, name: 'Prueba de capacidad', activeModules: modules ?? [module],
+    id: tenantId, slug: marker, phone: marker, name: 'Prueba de capacidad', plan, activeModules: modules ?? [module],
     businessHours: { tue: { active: true, open: '09:00', close: '17:20' } },
     ...(legacy ? {} : { agendaCapacity: { [area]: policy } }),
   } });
@@ -219,6 +219,72 @@ test('Opt-in and legacy tenants can take the same time without leaking staff or 
   await old.post(3, 180, current.staff[0]).expect(404);
   assert.equal((await old.rows()).length, 2);
   assert.equal((await current.rows()).length, 1);
+});
+
+test('Basic and Pro explain capacity without affecting businesses on Evaluation or Custom', async t => {
+  const readSettings = tenantId => db.tenant.findUniqueOrThrow({
+    where: { id: tenantId },
+    select: { plan: true, businessHours: true, agendaCapacity: true, activeModules: true },
+  });
+  const controls = [];
+  for (const plan of ['free', 'custom']) {
+    const control = await fixture(t, { plan, modules: ['grooming', 'veterinary'] });
+    await control.book(0, 0, control.staff[0]);
+    const settings = await readSettings(control.tenantId);
+    const bookings = await control.rows();
+    const requested = await request(control.app).get('/dashboard/appointments/available-slots')
+      .query({ dateKey, serviceId: control.scope.serviceId, staffId: control.staff[0], plan: 'pro' }).expect(200);
+    const slots = await listAvailableSlotsForDate({ ...control.scope, dateKey, staffId: control.staff[0], manual: true });
+    assert.deepEqual(requested.body, { slots, capacityEnabled: true });
+    controls.push({ control, settings, bookings });
+  }
+
+  for (const plan of ['basic', 'pro']) {
+    await t.test(plan, async subtest => {
+      const standard = await fixture(subtest, {
+        plan, area: 'grooming', modules: ['grooming', 'veterinary'], legacy: true, duration: 90,
+      });
+      const vet = await db.staff.create({
+        data: { tenantId: standard.tenantId, name: 'Veterinaria de prueba', role: 'vet' },
+      });
+      const category = await db.serviceCategory.create({
+        data: { tenantId: standard.tenantId, name: 'veterinary' },
+      });
+      const consult = await db.service.create({
+        data: { tenantId: standard.tenantId, categoryId: category.id, name: 'Consulta de prueba', duration: 30, basePrice: 50000 },
+      });
+      const bookConsult = (index, hour) => request(standard.app).post('/dashboard/appointments').send({
+        dateKey, hour, userId: standard.userId, petId: standard.animals[index].id,
+        serviceId: consult.id, staffId: vet.id,
+      });
+      const settings = { vet: { limit: 1, staffLimits: { [vet.id]: 1 }, defaultMinutes: 30, lastStart: null } };
+      await configure(standard, settings).expect(200);
+      assert.deepEqual((await readSettings(standard.tenantId)).agendaCapacity, settings);
+
+      await standard.post(0, 0, standard.staff[0]).expect(201);
+      await standard.post(1, 20, standard.staff[0]).expect(201);
+      assert.equal((await standard.slots(standard.staff[0]))[0], 40);
+      const sharedSlots = await request(standard.app).get('/dashboard/appointments/available-slots')
+        .query({ dateKey, serviceId: standard.scope.serviceId }).expect(200);
+      assert.equal(Object.hasOwn(sharedSlots.body, 'showCapacityHint'), false);
+
+      await bookConsult(2, 9).expect(201);
+      const veterinarySlots = await request(standard.app).get('/dashboard/appointments/available-slots')
+        .query({ dateKey, serviceId: consult.id, staffId: vet.id }).expect(200);
+      assert.equal(veterinarySlots.body.showCapacityHint, true);
+      assert(!veterinarySlots.body.slots.includes(9));
+      await bookConsult(3, 9).expect(409);
+      await bookConsult(3, 9.5).expect(201);
+      const bookings = await standard.rows();
+      assert.deepEqual(bookings.filter(a => a.availabilityBucket === 'grooming').map(a => a.capacityMinutes), [null, null]);
+      assert.deepEqual(bookings.filter(a => a.availabilityBucket === 'vet').map(a => a.capacityMinutes), [30, 30]);
+
+      for (const { control, settings, bookings } of controls) {
+        assert.deepEqual(await readSettings(control.tenantId), settings);
+        assert.deepEqual(await control.rows(), bookings);
+      }
+    });
+  }
 });
 
 test('Grooming 20/90: actual duration survives catalogue change, next automatic slot skips impossible starts', async t => {
