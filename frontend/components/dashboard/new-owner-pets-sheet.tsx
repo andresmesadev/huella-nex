@@ -1,7 +1,7 @@
 ﻿"use client";
 
 import { NATIVE_SELECT_CLASS } from "@/components/ui/native-select";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plus, Trash2, Users } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -38,6 +38,7 @@ type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreated: (created: CreatedOwnerPets) => void;
+  onSelectExisting: (owner: CreatedOwnerPets["owner"]) => void;
 };
 
 let uidCounter = 1;
@@ -52,7 +53,7 @@ const SELECT_CLASS = NATIVE_SELECT_CLASS;
 const TEXTAREA_CLASS =
   "w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring resize-none disabled:cursor-not-allowed disabled:opacity-50";
 
-function NewOwnerPetsContent({ onOpenChange, onCreated }: Props) {
+function NewOwnerPetsContent({ onOpenChange, onCreated, onSelectExisting }: Props) {
   const { toast } = useToast();
   const tenant = useTenant();
   const access = useDashboardAccess();
@@ -65,9 +66,14 @@ function NewOwnerPetsContent({ onOpenChange, onCreated }: Props) {
   const [notes, setNotes] = useState("");
   const [pets, setPets] = useState<PetDraft[]>(() => [emptyPet()]);
   const [saving, setSaving] = useState(false);
+  const [existingOwner, setExistingOwner] = useState<CreatedOwnerPets["owner"] | null>(null);
+  const phoneInput = useRef<HTMLInputElement>(null);
   const feedback = useFormFeedback();
   const dirty = Boolean(ownerName || phone || phoneAlt || address || neighborhood || notes || pets.some(pet => pet.name || pet.breed || pet.gender || pet.weight || pet.notes || pet.groomingPrice || pet.groomingTransportPrice || pet.type !== "dog"));
   const discard = useDialogEditGuard(dirty, saving);
+  useEffect(() => {
+    if (existingOwner) phoneInput.current?.focus();
+  }, [existingOwner]);
 
   function reset() {
     setOwnerName("");
@@ -88,7 +94,7 @@ function NewOwnerPetsContent({ onOpenChange, onCreated }: Props) {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (saving || !feedback.validate(e.currentTarget as HTMLFormElement, {
+    if (saving || existingOwner || !feedback.validate(e.currentTarget as HTMLFormElement, {
       "op-name": "El nombre del propietario es requerido.", "op-phone": "El teléfono es requerido.",
       ...Object.fromEntries(pets.map((pet, index) => [`pet-name-${pet.uid}`, `Mascota ${index + 1}: el nombre es requerido.`])),
     })) return;
@@ -118,7 +124,13 @@ function NewOwnerPetsContent({ onOpenChange, onCreated }: Props) {
         }
       );
       if (!res.ok) {
-        const data = await res.json().catch(() => ({})) as { error?: string };
+        const data = await res.json().catch(() => ({})) as {
+          error?: string; code?: string; existingOwner?: CreatedOwnerPets["owner"];
+        };
+        if (res.status === 409 && data.code === "OWNER_PHONE_CONFLICT" && data.existingOwner?.id) {
+          setExistingOwner(data.existingOwner);
+          return;
+        }
         throw new Error(data.error ?? "No se pudo crear el propietario");
       }
       const created = await res.json() as CreatedOwnerPets;
@@ -166,8 +178,17 @@ function NewOwnerPetsContent({ onOpenChange, onCreated }: Props) {
                 </div>
                   <div className="space-y-1.5">
                     <label htmlFor="op-phone" className="text-sm font-semibold">Teléfono *</label>
-                    <Input id="op-phone" value={phone} onChange={(e) => { setPhone(e.target.value); feedback.clearField("op-phone"); }} placeholder="573001234567" inputMode="tel" disabled={saving} aria-required="true" aria-invalid={Boolean(feedback.errors["op-phone"])} aria-describedby={feedback.errors["op-phone"] ? "op-phone-error" : undefined} />
+                    <Input ref={phoneInput} id="op-phone" value={phone} onChange={(e) => { setPhone(e.target.value); setExistingOwner(null); feedback.clearField("op-phone"); }} placeholder="573001234567" inputMode="tel" disabled={saving} aria-required="true" aria-invalid={Boolean(feedback.errors["op-phone"] || existingOwner)} aria-describedby={existingOwner ? "op-phone-conflict" : feedback.errors["op-phone"] ? "op-phone-error" : undefined} />
                     <FieldError id="op-phone" message={feedback.errors["op-phone"]} />
+                    {existingOwner && <div className="space-y-2 rounded-lg border p-3">
+                      <p id="op-phone-conflict" role="alert" className="text-sm">
+                        Este teléfono ya pertenece a {existingOwner.name || "un cliente registrado"}. Puedes seleccionarlo o corregir el número. Las mascotas de este formulario siguen sin guardarse.
+                      </p>
+                      <Button type="button" variant="outline" disabled={saving} onClick={() => {
+                        onOpenChange(false);
+                        onSelectExisting(existingOwner);
+                      }}>Seleccionar cliente existente</Button>
+                    </div>}
                   </div>
                 </div>
                 <div className="grid min-w-0 gap-3 sm:grid-cols-3">
@@ -267,7 +288,7 @@ function NewOwnerPetsContent({ onOpenChange, onCreated }: Props) {
           <Button type="button" variant="outline" onClick={() => discard(() => onOpenChange(false))} disabled={saving}>
             Cancelar
           </Button>
-          <Button type="submit" form="new-owner-pets-form" disabled={saving}>
+          <Button type="submit" form="new-owner-pets-form" disabled={saving || Boolean(existingOwner)}>
             {saving ? "Creando…" : "Crear propietario y mascotas"}
           </Button>
         </FormDialogFooter>

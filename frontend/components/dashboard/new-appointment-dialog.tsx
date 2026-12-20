@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CalendarPlus, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,7 @@ import { FormDialogContent, FormDialogHeader, FormDialogBody, FormDialogFooter, 
 import { FieldError, FormSubmissionError, useFormFeedback } from "./form-feedback";
 import { submissionErrorMessage } from "@/lib/form-feedback";
 import { transportLabels } from "@/lib/grooming-transport";
+import { createAgendaReader } from "@/lib/dashboard-polling";
 
 type Client = { id: string; name: string | null; phone: string; address?: string | null; neighborhood?: string | null; pets?: Pet[]; matchingPets?: Pet[] };
 type Pet = { id: string; name: string; type: string; defaultGroomingTransportMode?: string | null };
@@ -40,10 +41,11 @@ type NewAppointmentProps = {
   serviceCategory?: "grooming" | "veterinary";
   initialClientId?: string;
   initialPetId?: string;
+  readAgenda?: ReturnType<typeof createAgendaReader>;
 };
 
 function NewAppointmentContent({
-  initialDate, onClose, onCreated, serviceCategory, initialClientId, initialPetId,
+  initialDate, onClose, onCreated, serviceCategory, initialClientId, initialPetId, readAgenda,
 }: NewAppointmentProps) {
   const tenant = useTenant();
   const { toast } = useToast();
@@ -52,12 +54,22 @@ function NewAppointmentContent({
   const [query, setQuery] = useState("");
   const [initialQuery, setInitialQuery] = useState("");
   const [matches, setMatches] = useState<Client[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [client, setClient] = useState<Client | null>(null);
   const [pets, setPets] = useState<Pet[]>([]);
   const [petId, setPetId] = useState("");
   const [transportContact, setTransportContact] = useState<{ petId: string; address: string; neighborhood: string } | null>(null);
   const access = useDashboardAccess();
-  const [services, setServices] = useState<Service[]>([]);
+  const [catalog, setCatalog] = useState<Service[]>([]);
+  const services = catalog.filter(service => {
+    const area = service.bookingCategory ?? service.category;
+    return access?.activeModules.includes(area ?? "") && service.active && service.requiresAppointment &&
+      (serviceCategory ? area === serviceCategory : ["veterinary", "grooming"].includes(area ?? ""));
+  });
+  const [localReader] = useState(createAgendaReader);
+  const read = readAgenda ?? localReader;
+  const ownerRead = useRef<AbortController | null>(null);
   const [serviceId, setServiceId] = useState("");
   const [staffId, setStaffId] = useState("");
   const [professionals, setProfessionals] = useState<{ id: string; name: string; role: string; active: boolean }[]>([]);
@@ -86,15 +98,16 @@ function NewAppointmentContent({
   const dirty = Boolean(serviceId || hour || dateKey !== initialDate ||
     (petId && petId !== initialPetId) || query !== initialQuery || contactChanged);
   const discard = useDialogEditGuard(dirty, saving);
+  useEffect(() => () => ownerRead.current?.abort(), []);
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetch(proxyUrl(`/api/dashboard/staff${tenantQuery(tenant)}`), { cache: "no-store", signal: controller.signal }).then(async res => {
+    void read(proxyUrl(`/api/dashboard/staff${tenantQuery(tenant)}`), controller.signal, 15_000).then(async res => {
       if (!res.ok) throw new Error("No se pudo cargar el equipo. Puedes reservar sin asignar y revisarlo después.");
       return res.json();
     }).then(rows => { if (!controller.signal.aborted) { setProfessionals(rows); setStaffError(""); } }).catch(cause => { if (!controller.signal.aborted) setStaffError(cause instanceof Error ? cause.message : "No se pudo cargar el equipo."); });
     return () => controller.abort();
-  }, [tenant]);
+  }, [tenant, read]);
 
   useEffect(() => {
     if (!initialClientId && !initialPetId) return;
@@ -103,13 +116,13 @@ function NewAppointmentContent({
       try {
         let ownerId = initialClientId;
         if (!ownerId && initialPetId) {
-          const petResponse = await fetch(proxyUrl(`/api/dashboard/pets/${encodeURIComponent(initialPetId)}${tenantQuery(tenant)}`), { cache: "no-store", signal: controller.signal });
+          const petResponse = await read(proxyUrl(`/api/dashboard/pets/${encodeURIComponent(initialPetId)}${tenantQuery(tenant)}`), controller.signal);
           if (!petResponse.ok) throw new Error("No se pudo cargar el propietario de la mascota.");
           const selectedPet = await petResponse.json() as { owner?: { id?: string } };
           ownerId = selectedPet.owner?.id;
         }
         if (!ownerId) throw new Error("No se pudo identificar al propietario. Búscalo por nombre o teléfono.");
-        const response = await fetch(proxyUrl(`/api/dashboard/clients/${encodeURIComponent(ownerId)}${tenantQuery(tenant)}`), { cache: "no-store", signal: controller.signal });
+        const response = await read(proxyUrl(`/api/dashboard/clients/${encodeURIComponent(ownerId)}${tenantQuery(tenant)}`), controller.signal);
         if (!response.ok) throw new Error("No se pudo cargar el cliente. Intenta de nuevo con el buscador.");
         const selected = await response.json() as Client & { pets?: Pet[] };
         const ownerPets = selected.pets ?? [];
@@ -127,57 +140,50 @@ function NewAppointmentContent({
     }
     void loadInitialSelection();
     return () => controller.abort();
-  }, [initialClientId, initialPetId, tenant]);
+  }, [initialClientId, initialPetId, tenant, read]);
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetch(proxyUrl(`/api/dashboard/services${tenantQuery(tenant)}`), {
-      cache: "no-store", signal: controller.signal,
-    })
+    void read(proxyUrl(`/api/dashboard/services${tenantQuery(tenant)}`), controller.signal, 15_000)
       .then(async (res) => {
         if (!res.ok) throw new Error("No se pudieron cargar los servicios");
         return res.json() as Promise<Service[]>;
       })
-      .then((rows) => setServices(rows.filter((service) => {
-        const area = service.bookingCategory ?? service.category;
-        return access?.activeModules.includes(area ?? "") && service.active && service.requiresAppointment &&
-          (serviceCategory ? area === serviceCategory : ["veterinary", "grooming"].includes(area ?? ""));
-      })))
+      .then(rows => { if (!controller.signal.aborted) setCatalog(rows); })
       .catch((cause) => {
         if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "No se pudieron cargar los servicios");
       })
       .finally(() => { if (!controller.signal.aborted) setLoadingServices(false); });
     return () => controller.abort();
-  }, [tenant, serviceCategory, access]);
+  }, [tenant, read]);
 
   useEffect(() => {
-    if (client || query.trim().length < 2) return;
+    const term = query.trim();
+    if (client || term.length < 2 || registration) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      const suffix = tenantQuery(tenant).replace("?", "&");
-      void fetch(proxyUrl(`/api/dashboard/clients?search=${encodeURIComponent(query.trim())}&limit=8${suffix}`), {
-        cache: "no-store", signal: controller.signal,
-      })
+      const params = new URLSearchParams({ search: term, limit: "8" });
+      if (tenant) params.set("tenantId", tenant);
+      void read(proxyUrl(`/api/dashboard/clients?${params}`), controller.signal, 15_000)
         .then(async (res) => {
+          if (res.status === 429) throw new Error("La búsqueda sigue limitada. Espera un momento y vuelve a intentarlo.");
           if (!res.ok) throw new Error("No se pudieron buscar clientes");
           return res.json() as Promise<Client[]>;
         })
-        .then((rows) => { if (!controller.signal.aborted) setMatches(Array.isArray(rows) ? rows : []); })
+        .then((rows) => { if (!controller.signal.aborted) { setMatches(Array.isArray(rows) ? rows : []); setSearchError(null); } })
         .catch((cause) => {
-          if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "No se pudieron buscar clientes");
+          if (!controller.signal.aborted) setSearchError(cause instanceof Error ? cause.message : "No se pudieron buscar clientes");
         });
-    }, 300);
+    }, 500);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [client, query, tenant]);
+  }, [client, query, tenant, read, registration, searchAttempt]);
 
   useEffect(() => {
     if (!serviceId || !dateKey) return;
     const controller = new AbortController();
     const params = new URLSearchParams({ serviceId, dateKey, ...(effectiveStaffId ? { staffId: effectiveStaffId } : {}) });
     const tenantSuffix = tenantQuery(tenant).replace("?", "&");
-    void fetch(proxyUrl(`/api/dashboard/appointments/available-slots?${params}${tenantSuffix}`), {
-      cache: "no-store", signal: controller.signal,
-    })
+    void read(proxyUrl(`/api/dashboard/appointments/available-slots?${params}${tenantSuffix}`), controller.signal)
       .then(async (res) => {
         const payload = await res.json().catch(() => ({})) as { slots?: number[]; error?: string };
         if (!res.ok) throw new Error(payload.error ?? "No se pudieron consultar los horarios");
@@ -196,9 +202,12 @@ function NewAppointmentContent({
         });
       });
     return () => controller.abort();
-  }, [serviceId, effectiveStaffId, dateKey, tenant, slotVersion, slotKey]);
+  }, [serviceId, effectiveStaffId, dateKey, tenant, slotVersion, slotKey, read]);
 
   async function selectClient(selected: Client, selectedPetId?: string) {
+    ownerRead.current?.abort();
+    const controller = new AbortController();
+    ownerRead.current = controller;
     feedback.clearField("appointment-client");
     feedback.clearField("appointment-pet");
     setClient(selected);
@@ -207,11 +216,13 @@ function NewAppointmentContent({
     setPetId("");
     setPets([]);
     setError(null);
+    setSearchError(null);
     setLoadingClient(true);
     try {
-      const res = await fetch(proxyUrl(`/api/dashboard/clients/${selected.id}${tenantQuery(tenant)}`), { cache: "no-store" });
+      const res = await read(proxyUrl(`/api/dashboard/clients/${encodeURIComponent(selected.id)}${tenantQuery(tenant)}`), controller.signal);
       if (!res.ok) throw new Error("No se pudieron cargar las mascotas del cliente");
       const detail = await res.json() as Client;
+      if (controller.signal.aborted) return;
       const ownerPets = detail.pets ?? [];
       setClient(detail);
       setPets(ownerPets);
@@ -220,9 +231,9 @@ function NewAppointmentContent({
         setPetId(selectedPetId);
       } else if (ownerPets.length === 1) setPetId(ownerPets[0].id);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "No se pudieron cargar las mascotas");
+      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "No se pudieron cargar las mascotas");
     } finally {
-      setLoadingClient(false);
+      if (!controller.signal.aborted) setLoadingClient(false);
     }
   }
 
@@ -286,9 +297,16 @@ function NewAppointmentContent({
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-muted-foreground" />
                 <Input id="appointment-client" value={query} autoComplete="off" disabled={loadingClient || saving} placeholder="Busca propietario, mascota o teléfono" {...feedback.fieldProps("appointment-client")}
-                  onChange={(event) => { feedback.clearField("appointment-client"); setQuery(event.target.value); setClient(null); setPetId(""); setPets([]); setMatches([]); }} className="min-w-0 pl-9" />
+                  onChange={(event) => { feedback.clearField("appointment-client"); setQuery(event.target.value); setClient(null); setPetId(""); setPets([]); setMatches([]); setSearchError(null); }} className="min-w-0 pl-9" />
               </div>
               <FieldError id="appointment-client" message={feedback.errors["appointment-client"]} />
+              {!client && searchError && <div className="space-y-1.5">
+                <p role="status" className="text-sm text-muted-foreground">{searchError}</p>
+                <Button type="button" variant="outline" size="sm" onClick={() => {
+                  setSearchError(null);
+                  setSearchAttempt(value => value + 1);
+                }}>Reintentar búsqueda</Button>
+              </div>}
               {!client && matches.length > 0 && (
                 <div className="max-h-60 overflow-y-auto overscroll-contain rounded-lg border bg-background" aria-label="Resultados de propietarios y mascotas">
                   {matches.map((match) => (
@@ -397,14 +415,15 @@ function NewAppointmentContent({
             </Button>
           </FormDialogFooter>
         </form>
-        {registration === "owner" && <NewOwnerPetsSheet open onOpenChange={open => { if (!open) { setRegistration(null); setSlotVersion(value => value + 1); } }} onCreated={created => { setClient(created.owner); setQuery(created.owner.name ?? created.owner.phone); setPets(created.pets); setPetId(created.pets[0]?.id ?? ""); setMatches([]); setError(null); }} />}
+        {registration === "owner" && <NewOwnerPetsSheet open onOpenChange={open => { if (!open) { setRegistration(null); setSlotVersion(value => value + 1); } }} onCreated={created => { setClient(created.owner); setQuery(created.owner.name ?? created.owner.phone); setPets(created.pets); setPetId(created.pets[0]?.id ?? ""); setMatches([]); setError(null); }} onSelectExisting={owner => void selectClient(owner)} />}
         {registration === "pet" && client && <NewPetSheet open lockOwner defaultOwnerPhone={client.phone} defaultOwnerName={client.name ?? ""} onOpenChange={open => { if (!open) { setRegistration(null); setSlotVersion(value => value + 1); } }} onCreated={pet => { if (pet.userId && pet.userId !== client.id) { setError("La mascota no pertenece al cliente seleccionado. Revisa su ficha."); return; } setPets(rows => [...rows.filter(row => row.id !== pet.id), pet]); setPetId(pet.id); setError(null); }} />}
       </FormDialogContent>
   );
 }
 
 export function NewAppointmentDialog(props: NewAppointmentProps) {
+  const tenant = useTenant();
   return <ProtectedDialog open onOpenChange={(open) => { if (!open) props.onClose(); }}>
-    <NewAppointmentContent {...props} />
+    <NewAppointmentContent key={tenant ?? "default"} {...props} />
   </ProtectedDialog>;
 }

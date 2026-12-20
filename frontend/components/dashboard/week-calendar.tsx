@@ -569,7 +569,7 @@ export function WeekCalendar({
         setUpdatedAppointments((current) => ({ ...current, [updated.id]: updated }));
         router.refresh();
       }} />}
-      {creating && access?.capabilities.schedule && <NewAppointmentDialog initialClientId={owner?.id} initialDate={view === "month" ? `${monthDate.year}-${String(monthDate.month + 1).padStart(2, "0")}-01` : currentDay} onClose={closeCreate} onCreated={() => {
+      {creating && access?.capabilities.schedule && <NewAppointmentDialog readAgenda={readAgenda} initialClientId={owner?.id} initialDate={view === "month" ? `${monthDate.year}-${String(monthDate.month + 1).padStart(2, "0")}-01` : currentDay} onClose={closeCreate} onCreated={() => {
         closeCreate();
         setCreatedVersion((version) => version + 1);
         router.refresh();
